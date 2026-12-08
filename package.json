@@ -2,12 +2,26 @@
   "name": "dsh-codebridge",
   "version": "0.1.7",
   "license": "MIT",
+  "author": "MUKAPP",
+  "homepage": "https://github.com/MUKAPP/dsh-codebridge#readme",
+  "bugs": {
+    "url": "https://github.com/MUKAPP/dsh-codebridge/issues"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/MUKAPP/dsh-codebridge.git"
   },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "codebridge",
+    "ptc",
+    "typescript",
+    "repl",
+    "tool-orchestration"
+  ],
   "icon": "./icon.svg",
-  "description": "在 DSH 标准模式中用 JavaScript/TypeScript 编排工具，支持格式化高亮的代码输入、模型按次控制状态保留、临时隔离与单会话重置、重启 JSON 数据恢复、摘要搜索、可恢复的输出预览和只读环境诊断。",
+  "description": "在 DSH 标准模式中直接运行 JavaScript/TypeScript 代码并编排工具，支持格式化高亮的代码输入、模型按次控制状态保留、临时隔离与单会话重置、重启 JSON 数据恢复、摘要搜索、可恢复的输出预览和只读环境诊断。",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",

@@ -17,14 +17,14 @@ export function createExecuteTool(ctx: Context, lifecycle: CallLifecycle, snapsh
   const directories = ctx.workingDirectory
   return defineTool({
     name: EXEC_NAME,
-    description: '工具选择：单步读取、写入或查询可直接调用原生工具；当任务需要两个或更多工具、循环、条件判断、批量筛选、分页处理或汇总时，优先使用本工具在一次代码执行中编排完成。它使用 Node TypeScript REPL 执行代码，支持顶层 await 和最后一个表达式；当前执行环境与重启恢复情况见 CodeBridge 代码执行状态提示。console.log 捕获到 logs；所有 tools.<工具名>(参数) 调用须 await，按串行执行。仅绑定当前代理可见工具，返回规范 JSON；失败抛出 ToolCallError（name、toolName、message）。需要规范输出结构时用 codebridge_tools 的 names 精确查询；未知工具名才用 query 搜索。可用 diagnostics:true 检查环境。大输出在全文保存成功后显示预览及取回位置，规范返回值保持完整；只返回任务需要的数据。Node 文件、网络和子进程操作沿用当前会话目录及宿主沙箱策略；取消、超时、权限变化或运行时重启可能清空会话状态。',
+    description: '在 Node.js TypeScript/JavaScript REPL 中直接运行代码或编排工具。适用场景：① 直接运行 JS/TS 代码（精确计算、数据/文本/正则处理、脚本原型验证或调用 Node API 处理本地数据，无需调用 tools 或先查 codebridge_tools）；② 编排两个及以上工具、循环、条件分支、批量筛选、分页处理或汇总。单步读写或查询可直接调用原生工具。支持顶层 await 与末表达式（仅可擦除 TS 语法，无 enum/namespace），不支持顶层 return 和静态 import/export，导入模块用 await import(...)。console.log 写入 logs，非 undefined 的末表达式须为无损 JSON（对象字面量用 ({...})，不返回值用 void 0）。tools.<工具名>(参数) 仅绑定当前代理可见工具，须 await 且串行执行，返回规范 JSON，失败抛 ToolCallError（name、toolName、message）；需查参数或规范输出结构时用 codebridge_tools 的 names 精确查询，未知工具名再用 query，查环境用 diagnostics:true。只返回任务需要的数据；输出过大时自动返回预览与全文取回位置。相对路径基于当前会话目录，process.env 启动时为空；文件、网络和子进程沿用宿主沙箱策略。当前环境与恢复情况见 CodeBridge 代码执行状态提示；取消、超时、权限变化或运行时重启可能清空状态。',
     parameters: {
-      code: { type: 'string', required: true, description: 'TypeScript REPL 源码；支持顶层 await 和最后一个表达式。已有绑定是否可复用，以当前 CodeBridge 代码执行状态提示和最近一次工具结果为准。' },
+      code: { type: 'string', required: true, description: 'JavaScript/TypeScript REPL 源码（不支持顶层 return 和静态 import；非 undefined 的末表达式须为无损 JSON）。已有绑定是否可复用，以当前 CodeBridge 代码执行状态提示和最近一次工具结果为准。' },
       description: { type: 'string', required: true, description: '简短说明本次执行的任务。' },
       retainState: { type: 'boolean', description: '默认 false。true 时在执行后保留变量、函数和导入供后续调用复用；false 时仍可使用此前保留或恢复的数据，收尾后释放环境并清除恢复基线。后续需要复用时用 true，最后一步用 false。' },
-      isolated: { type: 'boolean', description: '默认 false。true 时在独立的临时 REPL 执行，收尾后丢弃本次状态，不读取或修改共享环境与重启快照。适合插入一次性任务后继续使用原环境。不能与 retainState: true 同用；文件、网络与工具仍沿用当前会话权限。' },
+      isolated: { type: 'boolean', description: '默认 false。true 时在独立的临时 REPL 执行，收尾后丢弃本次状态，不读取或修改共享环境与重启快照。适合插入一次性任务后继续使用原环境。不能与 retainState: true 或 resetState: true 同用；文件、网络与工具仍沿用当前会话权限。' },
       resetState: { type: 'boolean', description: '默认 false。true 时先释放本会话的共享 REPL 并清除重启恢复基线，再执行 code。仅清除可运行 void 0；不能与 isolated: true 同用。' },
-      timeoutMs: { type: 'number', description: '正数毫秒超时，默认值和上限由 CodeBridge 专用 Node 运行时配置决定。' },
+      timeoutMs: { type: 'number', description: '正数毫秒超时（含子工具与审批等待），默认值和上限由 CodeBridge 专用 Node 运行时配置决定。' },
       maxInlineBytes: { type: 'integer', description: '展示正文的 UTF-8 字节预算，默认 32768，范围 1024–262144，不含预览提示。不改变运行时输出硬上限；全文无法保存时保留原文。' },
     },
     output: {

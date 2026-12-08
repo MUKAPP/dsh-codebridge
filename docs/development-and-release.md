@@ -22,7 +22,7 @@ pnpm test
 说明：
 - 安装命令显式跳过依赖安装脚本并允许 pnpm 继续，随后由 `pnpm run build` 编译 Host（`tsc -p tsconfig.json`）与 Web 客户端（`scripts/build-client.mjs`）。
 - 构建产物输出到 `lib/`；`pnpm test` 直接测试 `lib/` 中的编译结果，运行测试前必须先执行 `pnpm run build`。
-- 完成构建后，可在 DSH 插件管理器中将本项目根目录的绝对路径作为本地插件源加载调试。
+- 完成构建后，可在 DSH 插件管理器中通过本地路径或 `link:<项目根目录>` 挂载调试。由于 `package.json` 入口指向编译产物 `lib/`，每次修改 `src/` 或拉取代码更新后都必须重新执行 `pnpm run build`，并重启或重载 DSH 插件才能加载新版 Host 代码（Web 客户端改动需同时刷新页面）。
 - 打包为可分发 `.tgz`（自动触发 `prepack` 编译）：
 
 ```sh
@@ -52,10 +52,11 @@ node verification/run.mjs <node-or-electron> <dsh-cli-entry> [--electron] [--res
 ### 已覆盖的验证范围
 
 结合 `tests/*.test.mjs` 与 `verification/`，现有验证覆盖：
-- 工具可见性、作用域排除与规范 JSON 渲染（含深层 JSON 非递归处理）；
-- 串行子调用调度、取消与卸载收尾；
-- 多会话隔离与权限策略变化清理；
-- 真实 Node 子进程中的超时恢复、只读沙箱写入拒绝与跨重启快照恢复。
+- `codebridge_tools` 摘要搜索/分页、工具可见性排除、只读环境诊断与规范 JSON 渲染（含深层 JSON 非递归处理）；
+- 串行子调用调度、取消/超时/卸载收尾与 `maxInlineBytes` 大输出预览裁剪（`spillStore`）；
+- 多会话隔离、按次状态保留/隔离/重置（`retainState` / `isolated` / `resetState`）、动态状态提示与权限/设置变化清理；
+- Web 插件设置表单控制器与修订版本冲突处理；
+- 顶层声明 AST 采集、JSON 快照安全编解码，以及真实 Node 子进程中的超时恢复、只读沙箱写入拒绝与跨重启快照恢复。
 
 ---
 
@@ -63,29 +64,29 @@ node verification/run.mjs <node-or-electron> <dsh-cli-entry> [--electron] [--res
 
 发布由 [release.yml](../.github/workflows/release.yml) 驱动，仅在推送符合 `vX.Y.Z` 格式的 Git 标签时触发（普通提交与 PR 不触发发布）。
 
-### 首次配置 npm Trusted Publishing
-
-1. 打开 [npm 包页面](https://www.npmjs.com/package/dsh-codebridge) 的 **Settings → Trusted publishing**，添加 GitHub Actions 发布者：
-   - **Organization or user**：`MUKAPP`
-   - **Repository**：`dsh-codebridge`
-   - **Workflow filename**：`release.yml`
-   - **Environment name**：留空
-   - **Allowed actions**：勾选 `npm publish`
-2. 无需在 GitHub 仓库中配置 npm 令牌。
-3. 新建绑定后需在两天内完成首次成功发布，详见 [npm Trusted Publishers 文档](https://docs.npmjs.com/trusted-publishers/)。
-
 ### 执行发布
 
-1. 将 [package.json](../package.json) 中的 `version` 更新为 npm 尚未发布的新版本，提交并推送至远程仓库。
-2. 在对应提交上创建并推送与版本号一致的附注标签（以 `0.1.7` 为例）：
+1. 核对 [README.md](../README.md)、`docs/`、`locale/*.json` 与 [package.json](../package.json) 中的功能说明、兼容范围及版本号均已同步。
+2. 将 [package.json](../package.json) 中的 `version` 更新为 npm 尚未发布的新版本，提交并推送至远程仓库。
+3. 在对应提交上创建并推送与版本号一致的附注标签（将 `X.Y.Z` 替换为目标版本号）：
 
 ```sh
-git tag -a v0.1.7 -m "Release v0.1.7"
-git push origin v0.1.7
+git tag -a vX.Y.Z -m "Release vX.Y.Z"
+git push origin vX.Y.Z
 ```
 
 ### 工作流行为与失败恢复
 
 1. `build` 作业校验标签与 `package.json` 版本一致，依次执行冻结依赖安装、`typecheck`、`pnpm pack` 与 `pnpm test`，并将预编译 `.tgz` 上传为 7 天有效期的构建产物。
-2. `publish-npm` 与 `publish-github` 作业并行下载同一份 `.tgz`，分别发布到 npm registry 与 GitHub Releases。
+2. `publish-npm` 与 `publish-github` 作业并行下载同一份 `.tgz`，分别发布到 [npm](https://www.npmjs.com/package/dsh-codebridge) 与 [GitHub Releases](https://github.com/MUKAPP/dsh-codebridge/releases)。
 3. 若其中某个发布作业失败，可在构建产物的 7 天保留期内**仅重跑失败的单个作业**，避免重复发布另一渠道。
+
+### npm Trusted Publishing 配置参考
+
+本仓库已通过 npm OIDC Trusted Publishing 发布，无需在 GitHub 仓库中维护 npm 令牌。如需核对或重新配置，在 [npm 包页面](https://www.npmjs.com/package/dsh-codebridge) 的 **Settings → Trusted publishing** 中确认以下绑定项（详见 [npm Trusted Publishers 文档](https://docs.npmjs.com/trusted-publishers/)）：
+
+- **Organization or user**：`MUKAPP`
+- **Repository**：`dsh-codebridge`
+- **Workflow filename**：`release.yml`
+- **Environment name**：留空
+- **Allowed actions**：勾选 `npm publish`

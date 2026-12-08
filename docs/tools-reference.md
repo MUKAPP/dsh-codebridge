@@ -8,7 +8,7 @@
 
 ## `codebridge_tools`：工具发现与环境诊断
 
-`codebridge_tools` 用于查询当前代理可见工具的摘要或完整结构，也可只读检查运行环境。该工具并发安全（`isConcurrencySafe`），不会执行代码或启动运行时进程。
+`codebridge_tools` 用于查询当前代理可见工具的摘要或完整结构，也可只读检查运行环境。直接运行纯 JS/TS 代码或已明确工具结构时可直接调用 `codebridge_exec`，无需先调用本工具。该工具并发安全（`isConcurrencySafe`），不会执行代码或启动运行时进程。
 
 ### 参数说明
 
@@ -70,22 +70,44 @@
 
 ## `codebridge_exec`：代码执行与工具编排
 
-`codebridge_exec` 在当前会话的专用 Node TypeScript REPL 中执行代码，通过全局对象 `tools.<工具名>(参数)` 调用当前代理可见工具。
+`codebridge_exec` 在当前会话的专用 Node TypeScript/JavaScript REPL 中执行代码：既可直接运行纯 JS/TS 代码（精确计算、数据/文本/正则处理、脚本原型验证或调用 Node API），也可通过全局对象 `tools.<工具名>(参数)` 调用当前代理可见工具。
 
 ### 参数说明
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `code` | `string` | 是 | — | 非空 TypeScript REPL 源码；支持顶层 `await` 与最后一个表达式作为返回值，无需额外包裹函数。 |
+| `code` | `string` | 是 | — | 非空 JavaScript/TypeScript REPL 源码；支持顶层 `await` 与最后一个表达式作为返回值（仅可擦除 TS 语法，无 `enum`/`namespace`），不支持顶层 `return` 和静态 `import`/`export`，导入模块使用 `await import(...)`。 |
 | `description` | `string` | 是 | — | 非空任务简述，用于工具卡片与记录展示。 |
 | `retainState` | `boolean` | 否 | `false` | `true` 时保留变量、函数与导入供后续调用复用；`false` 时本次仍可使用此前保留或恢复的数据，收尾后释放共享环境并清除恢复基线。 |
 | `isolated` | `boolean` | 否 | `false` | `true` 时在独立临时 REPL 中运行，不读写或清除共享环境与重启快照，结束后丢弃临时状态。不能与 `retainState: true` 或 `resetState: true` 同用。 |
 | `resetState` | `boolean` | 否 | `false` | `true` 时先释放本会话的共享 REPL 并清除重启恢复基线，再执行 `code`。清除失败时不会执行代码；不能与 `isolated: true` 同用。 |
-| `timeoutMs` | `number` | 否 | 由运行时决定 | 正有限毫秒数，受 `codebridge-runtime` 的 `maxTimeoutMs` 上限约束。 |
+| `timeoutMs` | `number` | 否 | 由运行时决定 | 正有限毫秒数（含子工具与审批等待），受 `codebridge-runtime` 的 `maxTimeoutMs` 上限约束。 |
 | `maxInlineBytes` | `integer` | 否 | `32768` | 展示正文的 UTF-8 字节预算（范围 `1024–262144`），不含预览说明与取回提示。 |
+
+### 调用示例
+
+1. **直接运行纯 JS/TS 代码**（导入 Node 内置模块需使用 `await import(...)`，对象字面量作末表达式需加括号）：
+
+```json
+{
+  "description": "汇总当前目录下的 JSON 文件数量",
+  "code": "const fs = await import('node:fs/promises');\nconst entries = await fs.readdir('.');\nconst jsonFiles = entries.filter(name => name.endsWith('.json'));\n({ total: jsonFiles.length, files: jsonFiles })"
+}
+```
+
+2. **编排可见工具**：
+
+```json
+{
+  "description": "读取当前工作目录",
+  "code": "const directory = await tools.working_directory({}); directory",
+  "timeoutMs": 10000
+}
+```
 
 ### 执行与错误处理约定
 
+- **REPL 语法与运行环境**：仅支持可擦除 TypeScript 语法（不支持 `enum`/`namespace`），不支持顶层 `return` 与静态 `import`/`export`（模块通过 `await import(...)` 导入）；对象字面量作末表达式时需写成 `({...})`。相对路径基于当前会话目录，`process.env` 启动时为空；在保留状态的环境中不要重声明已有的 `const`/`let`/`class`。
 - **规范 JSON 输入输出**：代码中通过 `tools.*` 收到的是子工具的规范 JSON 返回值，可能与原生工具展示给模型的文本不同。`console.log()` 写入 `logs`，最后一个表达式作为 `result`；最终返回值必须是无损 JSON（不能包含对象字段中的 `undefined`、`BigInt`、循环引用等不支持的值）。
 - **子工具异常**：子工具失败时会向代码抛出可捕获的 `ToolCallError`，仅保证包含 `name`、`toolName`、`message` 字段；不提供代码侧 `error.code`，也不自动重试。
 - **仅清除状态**：若只想清空当前会话状态而不执行实际逻辑，可传入 `resetState: true`、`code: "void 0"` 与默认 `retainState: false`。此操作不影响 profile 设置、其他会话或历史会话日志。

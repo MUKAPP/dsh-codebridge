@@ -15,7 +15,7 @@ export function createDescribeTool(ctx: Context, config: import('./config.js').C
   const tools = ctx.tools
   return defineTool({
     name: DESCRIBE_NAME,
-    description: '工具选择入口：单步任务可直接调用原生工具；当任务需要两个或更多工具、循环、条件判断、批量筛选、分页处理或汇总时，应先用本工具查询结构，再优先用 codebridge_exec 在一次代码执行中完成编排。已知工具名时用 names 直接查询完整参数及规范 JSON 输出；未知工具名时用 query 按名称或描述搜摘要，空字符串浏览全部。可用 detail 选择 summary/full。diagnostics:true 只读检查会话及专用运行时，不执行代码。',
+    description: '查询 codebridge_exec 中 tools.<工具名> 的可用工具、参数及规范 JSON 输出结构，或只读检查运行环境。直接运行纯 JS/TS 代码或已明确工具结构时可直接调用 codebridge_exec，无需先调用本工具。已知工具名时用 names 查完整参数及规范 JSON 输出；未知工具名时用 query 按名称或描述搜摘要，空字符串浏览全部，可用 detail 选择 summary/full。diagnostics:true 只读检查会话及专用运行时，不执行代码。',
     parameters: {
       names: { type: 'array', items: { type: 'string' }, description: '精确工具名称，去重后查询；默认返回完整结构。与非空 query 互斥；忽略 offset/limit。' },
       query: { type: 'string', description: '不区分大小写的名称或描述子串；空字符串浏览全部可见工具。默认返回摘要，按名称排序。' },
