@@ -8,7 +8,7 @@ import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 export const name = 'codebridge-verification'
-export const inject = ['tools', 'sessions', 'ptcRuntime', 'workingDirectory', 'sandboxPolicy']
+export const inject = ['tools', 'sessions', 'sessionData', 'ptcRuntime', 'workingDirectory', 'sandboxPolicy']
 
 export function apply(ctx) {
   const ready = ctx.get('appReady')
@@ -31,7 +31,14 @@ export function apply(ctx) {
 
   const run = async () => {
     assert(ctx.tools.get('codebridge_exec'), 'CodeBridge bundle did not activate')
-    const session = ctx.sessions.create(SessionId('codebridge-verification'), { meta: { cwd: process.cwd() } })
+    const data = await ctx.sessionData.create(SessionId('codebridge-verification'), { cwd: process.cwd() })
+    const session = ctx.sessions.prepare(data, { mode: 'create' })
+    await data.flush()
+    const disposeSession = ctx.effect(function* () {
+      yield () => data.close()
+      yield ctx.sessions.enter(session)
+      ctx.sessions.announce(session)
+    }, 'verification session')
     const agent = { id: session.id, session, ctx }
     const scope = createScope(ctx, agent)
     agent.ctx = scope.ctx
@@ -123,7 +130,7 @@ export function apply(ctx) {
       assert(['EACCES', 'EPERM'].includes(confined.value.result.code), JSON.stringify(confined.value.result))
       setSandboxMode(session, 'danger-full-access')
       const evidence = {
-        runtime: '0.2.2-rc.3', nativeDirect: true, catalog: true,
+        runtime: '0.3.0-rc.1', nativeDirect: true, catalog: true,
         hostPid: process.pid, childPid: first.value.result.pid,
         typescript: true, guardedBinding: true, typedToolError: true,
         nestedEventPairs: ends.length, timeoutAndRecovery: true, persistentSessionMemory: true, perCallRetention: true, defaultRelease: true,
@@ -133,6 +140,7 @@ export function apply(ctx) {
       process.stdout.write(`CODEBRIDGE_VERIFIED ${JSON.stringify(evidence)}\n`)
     } finally {
       await scope.dispose()
+      await disposeSession()
     }
   }
   ctx.effect(() => ready.onReady(() => {

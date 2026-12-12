@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import SessionData from '@deepseek-ai/dsh-session-data-persisted'
+import SessionProjection from '@deepseek-ai/dsh-session-projection'
 import { STATE_MODE_CONTEXT, registerStateModePrompt } from '../lib/state-prompt.js'
 import { setup, execute } from './fixture.mjs'
 
@@ -26,6 +28,8 @@ for (const restore of [false, true]) {
 test('admission refresh reads changed recovery settings without accumulating contexts or changing tools', async t => {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(SessionData)
+  await ctx.plugin(SessionProjection)
   await ctx.plugin(SystemPrompt)
   let restore = false
   const config = { restoreOnRestart: { get: () => restore } }

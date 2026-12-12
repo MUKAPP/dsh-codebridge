@@ -5,6 +5,7 @@
         ptcRuntime: dsh-codebridge-runtime
       config:
         executionMode: persistent-in-memory
+        replScoped: false
     - id: codebridge
       name: dsh-codebridge
       isolate:

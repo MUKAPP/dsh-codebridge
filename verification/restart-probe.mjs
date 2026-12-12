@@ -5,20 +5,14 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import z from 'zod'
 
 export const name = 'codebridge-restart-verification'
-export const inject = ['tools', 'sessions', 'sessionPersistence', 'sessionProjections', 'systemPrompt', 'settings', 'workingDirectory', 'sandboxPolicy']
+export const inject = ['tools', 'sessions', 'sessionData', 'sessionPersistence', 'systemPrompt', 'settings', 'workingDirectory', 'sandboxPolicy']
 
 export async function apply(ctx) {
   const ready = ctx.get('appReady')
   const exit = ctx.get('appExit')
   if (!ready || !exit) throw new Error('Run this probe through the isolated DSH CLI profile')
-  // The public projection reader also exposes the constructor's unpublished resume marker.
-  const eventProjection = await ctx.sessionProjections.register({
-    key: 'codebridgeVerificationEvents', stateVersion: 1, stateSchema: z.array(z.any()),
-    init: () => [], apply: (events, event) => [...events, event],
-  })
   const phase = process.env.CODEBRIDGE_RESTART_PHASE
   const id = SessionId(process.env.CODEBRIDGE_RESTART_ID)
   const marker = join(process.env.DSH_HOME, id + '.effect-count')
@@ -34,24 +28,16 @@ export async function apply(ctx) {
   }))
   async function run() {
     assert.equal(['seed', 'restore', 'discarded'].includes(phase), true)
-    let handle
-    let session
-    if (phase === 'seed') {
-      session = ctx.sessions.create(id, { meta: { cwd: process.cwd() } })
-      handle = await ctx.sessionPersistence.create(session.header)
-    } else {
-      handle = await ctx.sessionPersistence.open(id, 'write')
-      const stored = await handle.read()
-      session = ctx.sessions.prepare(id, { seed: stored.events, eventState: stored.eventState, inheritedEventCount: handle.inheritedEventCount, meta: handle.header })
-      const resumeEvents = eventProjection.stateOf(session).slice(stored.events.length)
-      if (resumeEvents.length > 0) await handle.append(resumeEvents)
-      ctx.effect(() => {
-        const detach = ctx.sessions.enter(session)
-        ctx.sessions.announce(session)
-        return detach
-      }, 'restart verification restored session')
-      assert.equal(session.seq, (await handle.read()).events.length)
-    }
+    const data = phase === 'seed'
+      ? await ctx.sessionData.create(id, { cwd: process.cwd() })
+      : await ctx.sessionData.open(id, { mode: 'write' })
+    const session = ctx.sessions.prepare(data, { mode: phase === 'seed' ? 'create' : 'restore' })
+    await data.flush()
+    const disposeSession = ctx.effect(function* () {
+      yield () => data.close()
+      yield ctx.sessions.enter(session)
+      ctx.sessions.announce(session)
+    }, 'restart verification session')
     const agent = { id, session, ctx }
     const scope = createScope(ctx, agent)
     agent.ctx = scope.ctx
@@ -117,8 +103,14 @@ export async function apply(ctx) {
         assert.equal(await readFile(marker, 'utf8'), '1', 'recovery must not rerun the source or external tool')
         const seed = JSON.parse(await readFile(join(process.env.DSH_HOME, id + '.seed.json'), 'utf8'))
         assert.notEqual(seed.hostPid, process.pid, 'seed and restore must run in distinct DSH Host processes')
-        const otherSession = ctx.sessions.create(SessionId(id + '-other'), { meta: { cwd: process.cwd() } })
-        const otherHandle = await ctx.sessionPersistence.create(otherSession.header)
+        const otherData = await ctx.sessionData.create(SessionId(id + '-other'), { cwd: process.cwd() })
+        const otherSession = ctx.sessions.prepare(otherData, { mode: 'create' })
+        await otherData.flush()
+        const disposeOther = ctx.effect(function* () {
+          yield () => otherData.close()
+          yield ctx.sessions.enter(otherSession)
+          ctx.sessions.announce(otherSession)
+        }, 'restart verification other session')
         const other = { id: otherSession.id, session: otherSession, ctx }
         const otherScope = createScope(ctx, other)
         other.ctx = otherScope.ctx
@@ -128,8 +120,9 @@ export async function apply(ctx) {
           assert.equal(isolated.result, 'undefined')
           otherSession.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
         } finally {
-          await otherHandle.close()
+          await ctx.sessions.flush(otherSession)
           await otherScope.dispose()
+          await disposeOther()
         }
         const settings = ctx.settings
         const descriptor = () => settings.describe().find(item => item.ns === 'codebridge')
@@ -173,8 +166,8 @@ export async function apply(ctx) {
       session.append('turn/end', { turn: phase === 'seed' ? 1 : phase === 'restore' ? 2 : 3, reason: { kind: 'completed' } })
       assert.equal(await ctx.sessions.flush(session), true)
     } finally {
-      await handle.close()
       await scope.dispose()
+      await disposeSession()
     }
     if (phase === 'seed') process.stdout.write('CODEBRIDGE_RESTART_SEEDED\n')
   }

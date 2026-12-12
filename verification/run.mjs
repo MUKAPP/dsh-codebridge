@@ -33,6 +33,7 @@ if (restart) {
   const restartPatch = `- id: codebridge-runtime
   config:
     executionMode: persistent-in-memory
+    replScoped: false
     maxOutputBytes: 1024
 - id: codebridge
   config:

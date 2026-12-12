@@ -33,7 +33,7 @@
 
 - 结果按名称字典序排列，`total` 表示匹配总数。
 - 存在后续页时返回 `nextOffset`，使用相同 `query` 与该 `offset` 继续翻页。
-- 每次查询均实时读取当前代理可见且可执行的工具集合，并遵守当前模型步骤的工具准入结果，不是固定快照。
+- 每次查询均读取当前代理可见工具，并与本次模型步骤固定的工具定义取交集；执行期间新增或替换的工具要等后续模型步骤才可使用。
 
 2. **精确查询结构**（确认工具名后）：
 
@@ -118,7 +118,8 @@
 | --- | --- | --- |
 | `stateRetained` | `boolean`（必填） | 本次成功调用结束后是否保留执行环境。隔离调用固定返回 `isolated: true`、`stateRetained: false`，仅代表临时环境已释放，不能据此判断共享环境不存在。 |
 | `isolated` | `true`（可选） | 仅在 `isolated: true` 调用时返回。 |
-| `logs` | `string[]`（必填） | 代码执行期间捕获的 `console.log` 输出。 |
+| `logs` | `string[]`（必填） | 运行时捕获的文本片段，包含原始换行；按顺序无分隔拼接可还原文本。 |
+| `outputTruncated` | `boolean`（可选） | 为 `true` 时，运行时展示输出已超预算而被截断；代码仍按实际结果完成。 |
 | `result` | `JsonValue`（可选） | 最后一个表达式的无损 JSON 返回值；与 `logs` 同时存在时，展示文本会分区标明。 |
 | `preview` | `object`（可选） | 展示正文超过 `maxInlineBytes` 且全文保存成功时返回，包含 `text`、`locator`、`bytes`、`retrievalHint`。 |
 | `snapshot` | `object`（可选） | 重启恢复相关状态，包含 `saved`、`omitted`，以及可选的 `restored`、`warning`（详见 [状态管理与重启恢复](state-and-recovery.md)）。 |
@@ -132,12 +133,13 @@
 
 1. 插件调用宿主挂载的 `spillStore` 保存完整 JSON（包含 `logs`、`result` 与可用的 `sandbox`/`snapshot` 信息；运行失败时保存运行时已返回的日志、错误与调用定位信息）。
 2. 保存成功后，展示文本按 UTF-8 字节预算截取首尾（约前 75% 与后 25%，不在多字节字符中间切断），并附带 `locator`、完整文件 `bytes` 与 `retrievalHint`。
-3. 规范返回值中的 `logs` 与 `result` **不会被截断**；但 `preview.text` 在中间省略了部分内容，**不能当作完整 JSON 解析**。
+3. 展示预览不会再裁剪规范返回值中的 `logs` 与 `result`；`preview.text` 在中间省略了部分内容，**不能当作完整 JSON 解析**。若运行时已返回 `outputTruncated: true`，保存的 JSON 仅包含运行时实际捕获的文本。
 4. 后续可按 `locator` 与 `retrievalHint` 使用可用读取工具取回，或在权限允许时由后续代码读取并筛选，无需重新执行原操作。文件访问与保留期限由宿主策略决定。
 
 **边界情况**：
 - 若宿主未挂载 `spillStore` 或保存失败，插件会保留完整原文展示，并在宿主日志中记录原因。
-- `maxInlineBytes` 仅控制展示裁剪，**不改变 `codebridge-runtime` 的 `maxOutputBytes` 硬上限**；运行时已拒绝的超限数据不保证可找回。
+- `maxInlineBytes` 仅控制插件展示预览；`codebridge-runtime.maxOutputBytes` 控制运行时输出预算。展示文本或图片超限会返回 `outputTruncated: true`，代码继续执行；必需 JSON 返回值超限仍以 `output-limit` 失败并使环境失效。应先核查已完成的操作，避免为补齐输出而重复执行。
+- 运行时图片通过 DSH 内容块展示，并保留与文本的发出顺序；启用文本预览时先展示预览，再附图片。图片同样经过宿主结果策略处理。
 
 ---
 
@@ -196,7 +198,7 @@
 | `timeout` | 是 | 超出 `timeoutMs` 限制 |
 | `abort` | 是 | 会话或工具调用被取消 |
 | `worker-exit` | 是 | Node 运行时子进程意外退出 |
-| `output-limit` | 是 | 超过 `codebridge-runtime` 的 `maxOutputBytes` 硬上限 |
+| `output-limit` | 是 | 必需 JSON 返回值超过 `codebridge-runtime` 的 `maxOutputBytes` 预算 |
 | `protocol` | 是 | 宿主运行时协议通信异常或版本不兼容 |
 | `sandbox-unavailable` | 是 | 当前运行时无法实施会话沙箱策略 |
 

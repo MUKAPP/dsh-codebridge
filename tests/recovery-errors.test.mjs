@@ -32,7 +32,7 @@ test('a non-retained successful cell restores prior data but skips capture and c
     prepare: async () => ({ restored: ['previousData'], omitted: [] }),
     capture: async () => { captures++; return { saved: true, omitted: [] } },
   })
-  f.runtime.behavior = async () => ({ logs: ['consumed prior data'], value: 23 })
+  f.runtime.behavior = async () => ({ output: [{ type: 'text', text: 'consumed prior data' }], value: 23 })
   const result = await execute(f, { retainState: false })
   assert.equal(result.isError, false, result.error?.message)
   assert.equal(result.value.stateRetained, false)
@@ -48,7 +48,7 @@ for (const invalidated of [false, true]) {
     const f = await setupRecovery(t, {
       capture: async () => ({ saved: false, omitted: ['data'], warning: invalidated ? 'output-limit' : 'flush unavailable', stateInvalidated: invalidated }),
     })
-    f.runtime.behavior = async () => ({ logs: ['completed data work'], value: 31 })
+    f.runtime.behavior = async () => ({ output: [{ type: 'text', text: 'completed data work' }], value: 31 })
     const result = await execute(f, { retainState: true })
     assert.equal(result.isError, false, result.error?.message)
     assert.equal(result.value.result, 31)
@@ -70,16 +70,13 @@ test('failed restoration invalidates the owner before another cell can reuse it'
 for (const phase of ['resolve', 'run']) {
   test('snapshot runtime ' + phase + ' rejection is an explicit environment invalidation', async t => {
     const f = await setup(t)
-    f.ctx.provide('sessionProjections', {
-      register: async () => ({ stateOf: () => ({ record: null, invalid: false }) }),
-    })
     const store = new SessionSnapshotStore(f.ctx, { restoreOnRestart: { get: () => true } })
     await store.ready
     const exec = { agent: f.agent, signal: new AbortController().signal, callId: 'snapshot-rejection' }
     const policy = { mode: 'workspace-write', workspaceRoot: f.agent.session.header.cwd }
     const owner = {}
     let calls = 0
-    f.runtime.behavior = async () => ({ logs: [], value: ++calls === 1 ? false : true })
+    f.runtime.behavior = async () => ({ output: [], value: ++calls === 1 ? false : true })
     await store.prepare(exec, f.runtime, owner, f.agent.session.header.cwd, policy, exec.signal)
     if (phase === 'resolve') f.runtime.resolve = () => { throw new Error('resolve after disposal') }
     else f.runtime.behavior = async () => { throw new Error('run after disposal') }
@@ -98,7 +95,7 @@ test('a cancelled user cell invalidates its checkpoint after runtime drainage', 
     started.resolve()
     await finish.promise
     runtimeDrained = true
-    return { logs: [], error: { kind: 'abort', message: 'cancelled' } }
+    return { output: [], error: { kind: 'abort', message: 'cancelled' } }
   }
   const controller = new AbortController()
   const pending = execute(f, {}, { signal: controller.signal })
@@ -125,7 +122,7 @@ test('a cancellation during checkpoint capture is not reported as execution succ
     capture: async () => { entered.resolve(); await release.promise; return { saved: false, omitted: [], warning: 'cancelled capture' } },
   })
   entered = f.gate(); release = f.gate()
-  f.runtime.behavior = async () => ({ logs: [], value: 17 })
+  f.runtime.behavior = async () => ({ output: [], value: 17 })
   const controller = new AbortController()
   const pending = execute(f, {}, { signal: controller.signal })
   await entered.promise

@@ -8,7 +8,7 @@
 
 ## 会话状态模型
 
-CodeBridge 为每个会话维护一个专用的共享 Node TypeScript REPL（`persistent-in-memory`）。每次调用 `codebridge_exec` 时，模型可通过参数组合控制状态行为：
+CodeBridge 为每个会话维护一个专用的共享 Node TypeScript REPL（`persistent-in-memory`，显式设置 `replScoped: false`）。每次调用 `codebridge_exec` 时，模型可通过参数组合控制状态行为：
 
 | 模式 | 参数组合 | 读取共享状态 | 结束后保留共享状态 | 影响重启快照基线 | 适用场景 |
 | --- | --- | --- | --- | --- | --- |
@@ -110,13 +110,14 @@ values.filter(value => value >= 8).map(value => value * 2)
 | 配置项 | 默认值 | 含义 |
 | --- | --- | --- |
 | `executionMode` | `persistent-in-memory` | 每个会话维持一个专用 Node REPL（CodeBridge 必需项） |
+| `replScoped` | `false` | 保持普通 REPL 的顶层绑定与快照语义；DSH 新版默认的 scoped REPL 不适用 |
 | `timeoutMs` | `120000` | 默认单次执行超时（毫秒） |
 | `maxTimeoutMs` | `600000` | 单次调用允许传入的 `timeoutMs` 上限（毫秒） |
-| `maxOutputBytes` | `67108864` | 日志与结果的合计输出硬上限（64 MiB） |
+| `maxOutputBytes` | `67108864` | 运行时输出预算（64 MiB）；展示输出超限会截断并返回 `outputTruncated`，必需 JSON 返回值超限仍以 `output-limit` 失败 |
 
 ### 运行时硬性要求与单文件宿主适配
 
-- **禁止切回 `per-call`**：CodeBridge 要求 `codebridge-runtime` 保持 `executionMode: persistent-in-memory` 且 `programFormat: "repl"`。若手动改为 `per-call`，`codebridge_tools({ diagnostics: true })` 会报告 `configurationReady: false`，`codebridge_exec` 也会直接拒绝执行，避免将 REPL 末尾表达式误交给函数体运行时。
+- **禁止切回 `per-call`**：CodeBridge 要求 `codebridge-runtime` 保持 `executionMode: persistent-in-memory`、`replScoped: false`，并以 `programFormat: "repl"` 执行。若手动改为 `per-call`，`codebridge_tools({ diagnostics: true })` 会报告 `configurationReady: false`，`codebridge_exec` 也会直接拒绝执行，避免将 REPL 末尾表达式误交给函数体运行时。
 - **单文件 DSH 宿主（`process.pkg`）**：当前组合包验证覆盖标准 Electron / Node 宿主。若运行在带 `process.pkg` 的单文件 DSH 宿主中，官方 runtime 额外要求将持久 worker 配置为 `node-script`，并提供外部 Node 可执行文件路径与 `process.js` bootstrap，请按实际宿主部署方式补充配置。
 
 ### 升级与卸载

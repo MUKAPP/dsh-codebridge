@@ -1,7 +1,8 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
-import type { PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
-import { defineTool, TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
+import type { PtcOutput, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
+import { defineTool, TOOL_ABORTED, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { EXEC_NAME } from './catalog.js'
 import { CallLifecycle } from './lifecycle.js'
@@ -10,11 +11,12 @@ import { SnapshotExecutionError, type SessionSnapshotStore, type SnapshotStatus 
 import { SerialDispatch } from './dispatch.js'
 import { RUNTIME_MISSING_MESSAGE, REPL_REQUIRED_MESSAGE } from './diagnostics.js'
 import { runtimeFailureInvalidatesState, runtimeFailureText, stageFailure } from './errors.js'
-import { DEFAULT_INLINE_BYTES, MAX_INLINE_BYTES, preparePreview, previewSchema, renderExecutionOutput, renderPreview, type ExecutionOutput } from './output.js'
+import { DEFAULT_INLINE_BYTES, MAX_INLINE_BYTES, preparePreview, previewSchema, renderCapturedOutput, renderExecutionContent, renderExecutionOutput, renderPreview, type ExecutionOutput } from './output.js'
 
 /** 创建普通 native 工具，不改变宿主工具展示模式。 */
 export function createExecuteTool(ctx: Context, lifecycle: CallLifecycle, snapshots: SessionSnapshotStore, config: Config) {
   const directories = ctx.workingDirectory
+  const inspections = new WeakMap<ToolExecution, { output: PtcOutput[]; value?: ExecutionOutput; failure?: string; prependOutput?: boolean }>()
   return defineTool({
     name: EXEC_NAME,
     description: '在 Node.js TypeScript/JavaScript REPL 中直接运行代码或编排工具。适用场景：① 直接运行 JS/TS 代码（精确计算、数据/文本/正则处理、脚本原型验证或调用 Node API 处理本地数据，无需调用 tools 或先查 codebridge_tools）；② 编排两个及以上工具、循环、条件分支、批量筛选、分页处理或汇总。单步读写或查询可直接调用原生工具。支持顶层 await 与末表达式（仅可擦除 TS 语法，无 enum/namespace），不支持顶层 return 和静态 import/export，导入模块用 await import(...)。console.log 写入 logs，非 undefined 的末表达式须为无损 JSON（对象字面量用 ({...})，不返回值用 void 0）。tools.<工具名>(参数) 仅绑定当前代理可见工具，须 await 且串行执行，返回规范 JSON，失败抛 ToolCallError（name、toolName、message）；需查参数或规范输出结构时用 codebridge_tools 的 names 精确查询，未知工具名再用 query，查环境用 diagnostics:true。只返回任务需要的数据；输出过大时自动返回预览与全文取回位置。相对路径基于当前会话目录，process.env 启动时为空；文件、网络和子进程沿用宿主沙箱策略。当前环境与恢复情况见 CodeBridge 代码执行状态提示；取消、超时、权限变化或运行时重启可能清空状态。',
@@ -34,6 +36,7 @@ export function createExecuteTool(ctx: Context, lifecycle: CallLifecycle, snapsh
           stateRetained: { type: 'boolean', required: true },
           isolated: { type: 'boolean', enum: [true], description: '本次使用临时 REPL；stateRetained 只描述本次，不表示共享环境已释放。' },
           logs: { type: 'array', required: true, items: { type: 'string' } },
+          outputTruncated: { type: 'boolean' },
           result: { type: 'json' },
           preview: previewSchema,
           snapshot: {
@@ -80,13 +83,17 @@ export function createExecuteTool(ctx: Context, lifecycle: CallLifecycle, snapsh
           + String(error) + '\n已完成的代码输出：\n' + renderExecutionOutput(output)
         const failure = {
           logs: output.logs, error: String(error),
+          ...(output.outputTruncated ? { outputTruncated: true } : {}),
           ...(output.result === undefined ? {} : { result: output.result }),
           ...(output.snapshot === undefined ? {} : { snapshot: { ...output.snapshot } }),
           ...(output.sandbox === undefined ? {} : { sandbox: { ...output.sandbox } }),
         }
         const preview = exec.signal.aborted ? undefined
           : await preparePreview(ctx, exec, exec.signal, text, failure, maxInlineBytes)
-        throw new HarnessError(preview === undefined ? text : 'CodeBridge 释放执行状态失败；用户代码已执行，不会重跑。\n' + renderPreview(preview), 'CODEBRIDGE_EXEC_FAILED')
+        const message = preview === undefined ? text : 'CodeBridge 释放执行状态失败；用户代码已执行，不会重跑。\n' + renderPreview(preview)
+        const selected = inspections.get(exec)
+        if (selected !== undefined) inspections.set(exec, { output: selected.output.filter(block => block.type === 'image'), failure: message })
+        throw new HarnessError(message, 'CODEBRIDGE_EXEC_FAILED')
       }
       return lifecycle.run(exec, isolated ? 'isolated' : retainState, async (signal, policy, stateOwner, runtime, invalidateState, policyWarning) => {
         let stateRetained = retainState
@@ -176,23 +183,32 @@ export function createExecuteTool(ctx: Context, lifecycle: CallLifecycle, snapsh
           const warning = await clearRecovery()
           throw new HarnessError('代码执行已取消。' + warningSuffix(warning), TOOL_ABORTED)
         }
+        const capturedLogs = result.output.flatMap(block => block.type === 'text' ? [block.text] : [])
+        const hasImages = result.output.some(block => block.type === 'image')
         if (result.error !== undefined) {
           const snapshotWarning = await clearRecovery()
           const recent = dispatch.lastFailure === undefined ? ''
             : `\n最近失败的子调用（可能已被代码捕获）：${dispatch.lastFailure.toolName}；调用：${dispatch.lastFailure.callId}${dispatch.lastFailure.code === undefined ? '' : `；错误码：${dispatch.lastFailure.code}`}`
-          const logs = result.logs.length === 0 ? '' : `\n已捕获日志：\n${result.logs.join('\n')}`
+          const logs = capturedLogs.length === 0 ? '' : `\n已捕获日志：\n${capturedLogs.join('')}`
           const sandbox = result.sandbox === undefined ? '' : `\n文件沙箱：${result.sandbox.mode}${result.sandbox.denied ? '，操作被拒绝' : ''}${result.sandbox.enforcement === 'partial' ? '，部分实施' : ''}。`
           const warnings = warningSuffix(snapshotWarning)
-          const text = `${runtimeFailureText(result.error, callId)}${recent}${logs}${sandbox}${warnings}`
+          const truncation = result.outputTruncated ? '\n运行时输出已截断。' : ''
+          const text = `${runtimeFailureText(result.error, callId)}${recent}${logs}${sandbox}${warnings}${truncation}`
           const failure = {
-            logs: result.logs, error: { ...result.error }, callId,
+            logs: capturedLogs, error: { ...result.error }, callId,
+            ...(result.outputTruncated ? { outputTruncated: true } : {}),
             ...(warnings === '' ? {} : { snapshotWarning: warnings.trimStart() }),
             ...(dispatch.lastFailure === undefined ? {} : { lastFailedCall: { ...dispatch.lastFailure } }),
             ...(result.sandbox === undefined ? {} : { sandbox: { ...result.sandbox } }),
           }
           const preview = await preparePreview(ctx, exec, signal, text, failure, maxInlineBytes)
-          throw new HarnessError(preview === undefined ? text
-            : `代码执行失败（${result.error.kind}）；调用：${callId}${recent}${warnings}\n${renderPreview(preview)}`, 'CODEBRIDGE_EXEC_FAILED')
+          const message = preview === undefined ? `${runtimeFailureText(result.error, callId)}${recent}${hasImages ? '' : logs}${sandbox}${warnings}${truncation}`
+            : `代码执行失败（${result.error.kind}）；调用：${callId}${recent}${warnings}${truncation}\n${renderPreview(preview)}`
+          if (hasImages) inspections.set(exec, {
+            output: preview === undefined ? result.output : result.output.filter(block => block.type === 'image'),
+            failure: message, prependOutput: preview === undefined,
+          })
+          throw new HarnessError(message, 'CODEBRIDGE_EXEC_FAILED')
         }
         let snapshot: SnapshotStatus | undefined = recovered === undefined && recoveryWarning === ''
           ? undefined : { saved: false, restored: recovered?.restored ?? [], omitted: recovered?.omitted ?? [] }
@@ -208,11 +224,24 @@ export function createExecuteTool(ctx: Context, lifecycle: CallLifecycle, snapsh
         if (snapshot !== undefined && recoveryWarning !== '') {
           snapshot.warning = snapshot.warning === undefined ? recoveryWarning : recoveryWarning + ' ' + snapshot.warning
         }
-        const value = { stateRetained, ...(isolated ? { isolated: true as const } : {}), ...(snapshot === undefined ? {} : { snapshot: { ...snapshot } }), logs: result.logs, ...(result.value === undefined ? {} : { result: result.value }), ...(result.sandbox === undefined ? {} : { sandbox: { ...result.sandbox } }) }
+        const value = { stateRetained, ...(isolated ? { isolated: true as const } : {}), ...(snapshot === undefined ? {} : { snapshot: { ...snapshot } }), logs: capturedLogs, ...(result.outputTruncated ? { outputTruncated: true } : {}), ...(result.value === undefined ? {} : { result: result.value }), ...(result.sandbox === undefined ? {} : { sandbox: { ...result.sandbox } }) }
         const preview = await preparePreview(ctx, exec, signal, renderExecutionOutput(value), value, maxInlineBytes)
         const output = { ...value, ...(preview === undefined ? {} : { preview }) }
+        if (hasImages) inspections.set(exec, { value: output, output: result.output })
         return output
       }, onCleanupFailure, reset)
+    },
+    projectContent(exec, result) {
+      const selected = inspections.get(exec)
+      inspections.delete(exec)
+      if (selected === undefined) return undefined
+      if (result.isError) {
+        if (selected.failure !== result.error.message) return undefined
+        const captured = renderCapturedOutput(selected.output)
+        return selected.prependOutput ? [...captured, ...result.content] : [...result.content, ...captured]
+      }
+      return selected.value !== undefined && isDeepStrictEqual(selected.value, result.value)
+        ? renderExecutionContent(selected.value, selected.output) : undefined
     },
     presentCall: args => ({ card: 'generic', title: args.description, kind: 'execute', rawInput: args.code }),
   })

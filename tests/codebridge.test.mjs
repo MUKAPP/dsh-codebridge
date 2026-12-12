@@ -20,7 +20,7 @@ test('native tools remain directly callable; bindings return canonical JSON inst
   f.runtime.behavior = async request => {
     assert.deepEqual(request.bindings[0].errorClass, { name: 'ToolCallError', memberNameProperty: 'toolName' })
     assert.deepEqual(Object.keys(functions(request)), ['record'])
-    return { logs: ['captured'], value: await functions(request).record({ value: 'nested' }) }
+    return { output: [{ type: 'text', text: 'captured' }], value: await functions(request).record({ value: 'nested' }) }
   }
   const code = 'return await tools.record({ value: "nested" })'
   assert.deepEqual(ok(await execute(f, { code, timeoutMs: 75 })), { stateRetained: true, logs: ['captured'], result: { count: 7 } })
@@ -39,7 +39,7 @@ test('nested business failure is catchable without poisoning later calls; failur
   f.runtime.behavior = async request => {
     await assert.rejects(functions(request).broken({ value: 'x' }), /business refused/)
     await assert.rejects(functions(request).echo({ value: 'lossy', dropped: undefined }), /无损 JSON/)
-    return { logs: [], value: await functions(request).echo({ value: 'recovered' }) }
+    return { output: [], value: await functions(request).echo({ value: 'recovered' }) }
   }
   assert.equal(ok(await execute(f)).result, 'recovered')
   const events = f.events.filter(event => event.type === 'tool/ptc-dispatch')
@@ -58,7 +58,7 @@ test('query deduplicates visible names and excludes hidden/missing/recursive too
   assert.equal(value.tools[0].parameters.properties.value.type, 'string')
   assert.deepEqual(value.tools[0].output, { type: 'string' })
   assert.deepEqual(value.unavailable, ['hidden', 'missing', 'codebridge_exec', 'codebridge_tools', 'run_code'])
-  f.runtime.behavior = async request => { assert.deepEqual(Object.keys(functions(request)), ['echo']); return { logs: [] } }
+  f.runtime.behavior = async request => { assert.deepEqual(Object.keys(functions(request)), ['echo']); return { output: [] } }
   ok(await execute(f))
 })
 
@@ -84,7 +84,7 @@ test('subcalls and durable logs are serial; root/parent/call IDs and argument sn
     const second = { value: 'second' }
     const calls = [functions(request).echo({ value: 'first' }), functions(request).echo(second)]
     second.value = 'mutated after enqueue'
-    return { logs: [], value: await Promise.all(calls) }
+    return { output: [], value: await Promise.all(calls) }
   }
   const pending = execute(f, {}, { callId: 'outer-call', rootCallId: 'root-call' })
   await firstBody.promise
@@ -96,7 +96,7 @@ test('subcalls and durable logs are serial; root/parent/call IDs and argument sn
   releaseLog.resolve()
   assert.deepEqual(ok(await pending).result, ['first', 'second'])
   assert.deepEqual(identities.map(exec => exec.callId), ['outer-call:ptc:1', 'outer-call:ptc:2'])
-  for (const exec of identities) { assert.equal(exec.parent, outer.token); assert.equal(exec.rootCallId, 'root-call'); assert.equal(exec.agent, f.agent) }
+  for (const exec of identities) { assert.equal(exec.parent.token, outer.token); assert.equal(exec.parent.host, outer.host); assert.equal(exec.rootCallId, 'root-call'); assert.equal(exec.agent, f.agent) }
   const events = f.events.filter(event => event.type.startsWith('tool/ptc-dispatch'))
   assert.deepEqual(events.map(event => event.type), ['tool/ptc-dispatch-start', 'tool/ptc-dispatch', 'tool/ptc-dispatch-start', 'tool/ptc-dispatch'])
   assert.deepEqual(events.map(event => event.data.subCallId), ['outer-call:ptc:1', 'outer-call:ptc:1', 'outer-call:ptc:2', 'outer-call:ptc:2'])
@@ -109,7 +109,7 @@ test('omitting retainState consumes the prior environment and then releases it',
   const values = new WeakMap()
   f.runtime.behavior = async request => {
     if (request.program === 'seed') values.set(request.stateOwner, 41)
-    return { logs: [], value: values.get(request.stateOwner) ?? null }
+    return { output: [], value: values.get(request.stateOwner) ?? null }
   }
   f.runtime.releaseBehavior = async owner => { values.delete(owner) }
   const seeded = ok(await execute(f, { code: 'seed', retainState: true }))
@@ -134,7 +134,7 @@ test('non-retained execution drains child logs and owner release before admittin
   const logEntered = f.gate(), releaseLog = f.gate(), releasing = f.gate(), releaseOwner = f.gate()
   register(f, 'child', { execute: async () => 42, output: { schema: { type: 'number' }, render: () => [] } })
   f.ctx.on('tools/ptc-dispatch-log', async (_dispatch, next) => { logEntered.resolve(); await releaseLog.promise; return next() })
-  f.runtime.behavior = async request => ({ logs: [], value: f.runtime.requests.length === 1 ? await functions(request).child({ value: 'x' }) : 43 })
+  f.runtime.behavior = async request => ({ output: [], value: f.runtime.requests.length === 1 ? await functions(request).child({ value: 'x' }) : 43 })
   f.runtime.releaseBehavior = async () => { releasing.resolve(); await releaseOwner.promise }
   const first = execute(f, { retainState: false })
   await logEntered.promise
@@ -154,7 +154,7 @@ test('non-retained execution drains child logs and owner release before admittin
 
 test('release failure preserves completed logs and result without rerunning the user cell', { timeout: 5000 }, async t => {
   const f = await setup(t)
-  f.runtime.behavior = async () => ({ logs: ['finished log'], value: 99 })
+  f.runtime.behavior = async () => ({ output: [{ type: 'text', text: 'finished log' }], value: 99 })
   f.runtime.releaseBehavior = async () => { throw new Error('cleanup failed') }
   const result = failed(await execute(f, { retainState: false }), /释放执行状态失败/)
   assert.match(result.error.message, /cleanup failed/)
@@ -167,7 +167,7 @@ test('release failure preserves completed logs and result without rerunning the 
 
 test('non-retained failed cells still release their environment after reporting the runtime error', async t => {
   const f = await setup(t)
-  f.runtime.behavior = async () => ({ logs: ['before timeout'], error: { kind: 'timeout', message: 'controlled timeout' } })
+  f.runtime.behavior = async () => ({ output: [{ type: 'text', text: 'before timeout' }], error: { kind: 'timeout', message: 'controlled timeout' } })
   const result = failed(await execute(f, { retainState: false }), /controlled timeout/)
   assert.match(result.error.message, /before timeout/)
   assert.deepEqual(f.runtime.released, [f.runtime.requests[0].stateOwner])
@@ -176,7 +176,7 @@ test('non-retained failed cells still release their environment after reporting 
 for (const [kind, retired] of [['output-limit', true], ['timeout', true], ['exception', false], ['invalid-output', false]]) {
   test('retained execution reports environment disposition after ' + kind, async t => {
     const f = await setup(t)
-    f.runtime.behavior = async () => ({ logs: [], error: { kind, message: 'controlled ' + kind } })
+    f.runtime.behavior = async () => ({ output: [], error: { kind, message: 'controlled ' + kind } })
     failed(await execute(f, { retainState: true }))
     assert.equal(f.runtime.released.length, retired ? 1 : 0)
     const assembly = await f.ctx.systemPrompt.assemble({ scope: f.agent, agent: f.agent })
@@ -198,7 +198,7 @@ for (const unload of [false, true]) {
     })
     let releases = 0
     f.runtime.releaseBehavior = async () => { if (++releases === 1) throw new Error('cleanup failed ' + 'x'.repeat(5000)) }
-    f.runtime.behavior = async () => ({ logs: ['completed'], value: 17 })
+    f.runtime.behavior = async () => ({ output: [{ type: 'text', text: 'completed' }], value: 17 })
     const pending = execute(f, { retainState: false, maxInlineBytes: 1024 })
     await saving.promise
     let disposed = false
@@ -227,7 +227,7 @@ test('session state owners are reused per session and executions are serialized'
       started.resolve()
       await release.promise
     }
-    return { logs: [], value: calls }
+    return { output: [], value: calls }
   }
   const first = execute(f, { code: 'return 1' })
   await started.promise
@@ -247,7 +247,7 @@ test('session state owners are isolated and released with their sessions', { tim
   const owners = []
   f.runtime.behavior = async request => {
     owners.push(request.stateOwner)
-    return { logs: [], value: 'ok' }
+    return { output: [], value: 'ok' }
   }
   assert.equal(ok(await execute(f)).result, 'ok')
   assert.equal(ok(await execute(f, {}, { agent: other.agent })).result, 'ok')
@@ -267,7 +267,7 @@ test('disposed session identities cannot recreate owners; a restored session wit
   assert.equal(f.runtime.requests.length, 0)
   ok(await execute(f))
   const owner = f.runtime.requests[0].stateOwner
-  f.ctx.emit('session/disposed', f.agent.session)
+  f.detachSession()
   await checkpoint()
   assert.deepEqual(f.runtime.released, [owner])
   failed(await execute(f), /会话状态已释放/)
@@ -285,7 +285,7 @@ test('queued cancellation settles promptly without allowing its successor to byp
   const started = f.gate(), releaseBody = f.gate(), logEntered = f.gate(), releaseLog = f.gate()
   register(f, 'slow', { execute: async () => { started.resolve(); await releaseBody.promise; return 'first' } })
   f.ctx.on('tools/ptc-dispatch-log', async (_dispatch, next) => { logEntered.resolve(); await releaseLog.promise; return next() })
-  f.runtime.behavior = async request => ({ logs: [], value: f.runtime.requests.length === 1 ? await functions(request).slow({ value: 'first' }) : 'next' })
+  f.runtime.behavior = async request => ({ output: [], value: f.runtime.requests.length === 1 ? await functions(request).slow({ value: 'first' }) : 'next' })
   const first = execute(f)
   await started.promise
   const controller = new AbortController()
@@ -316,14 +316,14 @@ for (const replacement of [false, true]) {
     const f = await setup(t)
     const old = f.runtime
     const started = f.gate(), release = f.gate()
-    old.behavior = async () => { started.resolve(); await release.promise; return { logs: [], value: 'old' } }
+    old.behavior = async () => { started.resolve(); await release.promise; return { output: [], value: 'old' } }
     const first = execute(f)
     await started.promise
     const queued = execute(f)
     await checkpoint()
     await f.removeRuntime()
     const current = replacement ? await f.installRuntime() : undefined
-    if (current) current.behavior = async () => ({ logs: [], value: 'current' })
+    if (current) current.behavior = async () => ({ output: [], value: 'current' })
     const assembly = await f.ctx.systemPrompt.assemble({ scope: f.agent, agent: f.agent })
     assert.match(assembly.contexts.find(item => item.name === 'codebridge:execution-state').text, /当前没有可续用的执行环境/)
     release.resolve()
@@ -348,7 +348,7 @@ test('session disposal and unload share one release after active subcalls and du
   f.runtime.behavior = async request => {
     request.signal.addEventListener('abort', () => f.ctx.emit('session/disposed', f.agent.session), { once: true })
     await functions(request).slow({ value: 'x' }).catch(() => undefined)
-    return { logs: [] }
+    return { output: [] }
   }
   f.runtime.releaseBehavior = async () => {
     assert.equal(f.events.filter(event => event.type === 'tool/ptc-dispatch').length, 1)
@@ -418,7 +418,7 @@ test('nested image, additional context and concludesTurn are deferred to outer r
   f.ctx.tools.register(defineContentToolFixture({ name: 'picture', description: 'Fixture picture', parameters: {}, execute: async (_args, exec) => { exec.concludeTurn(); return [image] } }))
   const extra = createUserMessage({ content: [{ type: 'text', text: 'deferred note' }], source: { kind: 'ptc-mode' } })
   f.ctx.on('tools/post-execute', async (exec, _result, next) => exec.name === 'picture' ? { kind: 'accept', additionalContexts: [extra] } : next())
-  f.runtime.behavior = async request => { await functions(request).picture({}); return { logs: [], value: 'done' } }
+  f.runtime.behavior = async request => { await functions(request).picture({}); return { output: [], value: 'done' } }
   const result = await execute(f)
   ok(result)
   assert.equal(result.concludesTurn, true)
@@ -435,7 +435,7 @@ test('post-execute rejection removes nested images and terminal conclusion', { t
     execute: async (_args, exec) => { exec.concludeTurn(); return [{ type: 'image', attachment: { attachmentId: `sha256:${'b'.repeat(64)}`, mediaType: 'image/png', bytes: 1, width: 1, height: 1 } }] },
   }))
   f.ctx.on('tools/post-execute', async (exec, _result, next) => exec.name === 'picture' ? { kind: 'block', feedback: [{ type: 'text', text: 'image denied' }] } : next())
-  f.runtime.behavior = async request => { await assert.rejects(functions(request).picture({}), /image denied/); return { logs: [], value: 'recovered' } }
+  f.runtime.behavior = async request => { await assert.rejects(functions(request).picture({}), /image denied/); return { output: [], value: 'recovered' } }
   const result = await execute(f)
   ok(result)
   assert.equal(result.concludesTurn, undefined)
@@ -457,7 +457,7 @@ for (const outcome of ['cancel', 'early return', 'timeout']) {
     f.runtime.behavior = async request => {
       bindingCalls = Promise.allSettled([functions(request).slow({ value: 'first' }), functions(request).slow({ value: 'queued' })])
       await runtimeFinish.promise
-      return outcome === 'early return' ? { logs: [], value: 'returned' } : { logs: ['before stop'], error: { kind: outcome === 'timeout' ? 'timeout' : 'abort', message: 'controlled stop' } }
+      return outcome === 'early return' ? { output: [], value: 'returned' } : { output: [{ type: 'text', text: 'before stop' }], error: { kind: outcome === 'timeout' ? 'timeout' : 'abort', message: 'controlled stop' } }
     }
     const controller = new AbortController()
     let settled = false
@@ -495,9 +495,9 @@ test('permission changes cancel matching sessions; replacement waits for drainag
       const child = functions(request).slow({ value: 'old' }).catch(() => undefined)
       await new Promise(resolve => request.signal.addEventListener('abort', resolve, { once: true }))
       await child
-      return { logs: [], error: { kind: 'abort', message: 'policy changed' } }
+      return { output: [], error: { kind: 'abort', message: 'policy changed' } }
     }
-    return { logs: [], value: request.cwd }
+    return { output: [], value: request.cwd }
   }
   const old = execute(f)
   await started.promise
@@ -521,7 +521,7 @@ test('unload aborts and awaits active calls, unregisters plugin tools and preser
   const started = f.gate(), aborted = f.gate(), release = f.gate()
   register(f)
   register(f, 'slow', { execute: async (_args, exec) => { exec.signal.addEventListener('abort', () => aborted.resolve(), { once: true }); started.resolve(); await release.promise; return 'drained' } })
-  f.runtime.behavior = async request => { await functions(request).slow({ value: 'x' }).catch(() => undefined); return { logs: [] } }
+  f.runtime.behavior = async request => { await functions(request).slow({ value: 'x' }).catch(() => undefined); return { output: [] } }
   const pending = execute(f)
   await started.promise
   let disposed = false
@@ -551,7 +551,7 @@ test('agent-scoped tools, restrictions, directories and dispatch events remain i
   f.runtime.behavior = async request => {
     const expected = request.cwd === f.agent.session.header.cwd ? 'only_a' : 'only_b'
     assert.equal(functions(request)[expected === 'only_a' ? 'only_b' : 'only_a'], undefined)
-    return { logs: [], value: await functions(request)[expected]({ value: expected }) }
+    return { output: [], value: await functions(request)[expected]({ value: expected }) }
   }
   assert.equal(ok(await execute(f)).result, 'only_a')
   assert.equal(ok(await execute(f, {}, { agent: other.agent })).result, 'only_b')
@@ -590,7 +590,7 @@ test('unsupported language, timeout override and unenforceable sandbox fail clea
 
 test('runtime errors retain failure kind, message, logs and sandbox diagnostics', { timeout: 5000 }, async t => {
   const f = await setup(t)
-  f.runtime.behavior = async () => ({ logs: ['before failure', 'second log'], error: { kind: 'worker-exit', message: 'worker unavailable' }, sandbox: { mode: 'workspace-write', denied: true, enforcement: 'partial' } })
+  f.runtime.behavior = async () => ({ output: [{ type: 'text', text: 'before failure' }, { type: 'text', text: 'second log' }], error: { kind: 'worker-exit', message: 'worker unavailable' }, sandbox: { mode: 'workspace-write', denied: true, enforcement: 'partial' } })
   const result = failed(await execute(f), /worker-exit.*worker unavailable/s)
   assert.equal(result.error.info.code, 'CODEBRIDGE_EXEC_FAILED')
   assert.match(result.error.message, /before failure.*second log/s)
@@ -602,7 +602,7 @@ test('failed durable append cannot be hidden by catching binding rejection', { t
   register(f)
   const append = f.agent.session.append
   f.agent.session.append = (type, data) => { if (type === 'tool/ptc-dispatch') throw new Error('durable append failed'); return append(type, data) }
-  f.runtime.behavior = async request => { await functions(request).echo({ value: 'x' }).catch(() => undefined); return { logs: [], value: 'not success' } }
+  f.runtime.behavior = async request => { await functions(request).echo({ value: 'x' }).catch(() => undefined); return { output: [], value: 'not success' } }
   failed(await execute(f), /durable append failed/)
 })
 
@@ -610,7 +610,7 @@ test('log transformation failure keeps original content and canonical binding va
   const f = await setup(t)
   register(f)
   f.ctx.on('tools/ptc-dispatch-log', () => { throw new Error('log transform failed') })
-  f.runtime.behavior = async request => ({ logs: [], value: await functions(request).echo({ value: 'original' }) })
+  f.runtime.behavior = async request => ({ output: [], value: await functions(request).echo({ value: 'original' }) })
   assert.equal(ok(await execute(f)).result, 'original')
   assert.deepEqual(f.events.find(event => event.type === 'tool/ptc-dispatch').data.content, [{ type: 'text', text: 'display:original' }])
 })
@@ -641,7 +641,7 @@ test('captured bindings cannot bypass a later agent tool restriction', { timeout
     assert.equal(typeof functions(request).echo, 'function')
     const lift = f.scope.ctx.tools.restrict({ deny: ['echo'] })
     try { await assert.rejects(functions(request).echo({ value: 'denied' })) } finally { lift() }
-    return { logs: [], value: await functions(request).echo({ value: 'restored' }) }
+    return { output: [], value: await functions(request).echo({ value: 'restored' }) }
   }
   assert.equal(ok(await execute(f)).result, 'restored')
   assert.deepEqual(seen, ['restored'])
@@ -661,12 +661,12 @@ test('renderer accepts deeply nested JSON and preserves mixed JSON escaping and 
   const f = await setup(t)
   let value = 0
   for (let i = 0; i < 10_000; i++) value = [value]
-  f.runtime.behavior = async () => ({ logs: [], value })
+  f.runtime.behavior = async () => ({ output: [], value })
   const deep = await execute(f)
   ok(deep)
   assert.equal(text(deep), `${'['.repeat(10_000)}0${']'.repeat(10_000)}` + '\n执行状态已保留。')
   const mixed = { quote: '"\\\n\t', empty: [], object: {}, values: [null, true, false, -1.5, { nested: '中文' }] }
-  f.runtime.behavior = async () => ({ logs: [], value: mixed })
+  f.runtime.behavior = async () => ({ output: [], value: mixed })
   const result = await execute(f)
   assert.deepEqual(ok(result).result, mixed)
   assert.equal(text(result), JSON.stringify(mixed) + '\n执行状态已保留。')

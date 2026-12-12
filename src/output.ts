@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { HarnessError, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
-import type { PtcRunSandbox } from '@deepseek-ai/dsh-ptc-runtime'
+import type { PtcOutput, PtcRunSandbox } from '@deepseek-ai/dsh-ptc-runtime'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-spill'
@@ -32,6 +32,7 @@ export interface ExecutionOutput {
   isolated?: true
   stateRetained?: boolean
   logs: string[]
+  outputTruncated?: boolean
   result?: JsonValue
   sandbox?: PtcRunSandbox
   preview?: OutputPreview
@@ -42,11 +43,12 @@ export interface ExecutionOutput {
 export function renderExecutionOutput(value: ExecutionOutput): string {
   if (value.preview !== undefined) return renderPreview(value.preview)
   const chunks: string[] = []
-  if (value.logs.length > 0) chunks.push(`${value.result === undefined ? '' : '日志：\n'}${value.logs.join('\n')}`)
+  if (value.logs.length > 0) chunks.push(`${value.result === undefined ? '' : '日志：\n'}${value.logs.join('')}`)
   if (value.result !== undefined) {
     const result = typeof value.result === 'string' ? value.result : renderJson(value.result)
     chunks.push(`${value.logs.length === 0 ? '' : '返回值：\n'}${result}`)
   }
+  if (value.outputTruncated) chunks.push('运行时输出已截断；代码已按实际结果完成，请读取当前状态补充信息，勿重跑已完成的操作。')
   if (value.snapshot?.restored?.length) chunks.push(`已恢复数据变量：${value.snapshot.restored.join(', ')}。`)
   if (value.snapshot?.omitted.length) chunks.push(`未保存的绑定：${value.snapshot.omitted.join(', ')}。`)
   if (value.snapshot?.warning) chunks.push(`重启恢复提示：${value.snapshot.warning}`)
@@ -55,6 +57,32 @@ export function renderExecutionOutput(value: ExecutionOutput): string {
   if (value.isolated && value.stateRetained !== undefined) chunks.push('临时执行环境已释放；本次调用未更改共享状态。')
   else if (value.stateRetained !== undefined) chunks.push(value.stateRetained ? '执行状态已保留。' : '执行状态已释放。')
   return chunks.join('\n') || '代码执行完成，无输出。'
+}
+
+/** 运行时输出保留文本片段与图片的发出顺序。 */
+export function renderCapturedOutput(output: readonly PtcOutput[]): ContentBlock[] {
+  const content: ContentBlock[] = []
+  let text = ''
+  for (const block of output) {
+    if (block.type === 'text') text += block.text
+    else {
+      if (text) content.push({ type: 'text', text })
+      text = ''
+      content.push(block)
+    }
+  }
+  if (text) content.push({ type: 'text', text })
+  return content
+}
+
+export function renderExecutionContent(value: ExecutionOutput, output: readonly PtcOutput[]): ContentBlock[] {
+  if (value.preview !== undefined) return [
+    { type: 'text', text: renderExecutionOutput(value) }, ...output.filter(block => block.type === 'image'),
+  ]
+  const content = renderCapturedOutput(output)
+  const details = renderExecutionOutput({ ...value, logs: [] })
+  content.push({ type: 'text', text: `${value.result === undefined || value.logs.length === 0 ? '' : '返回值：\n'}${details}` })
+  return content
 }
 
 export function renderPreview(preview: OutputPreview): string {

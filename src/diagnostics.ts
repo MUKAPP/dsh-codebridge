@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 
 export const RUNTIME_MISSING_MESSAGE = '未挂载 CodeBridge 专用 PTC 运行时；请启用 dsh-codebridge 组合包中的 codebridge-runtime（@deepseek-ai/dsh-ptc-runtime-node），并确保它与 codebridge 使用相同的 dsh-codebridge-runtime 隔离配置。仅启用公共运行时不能修复此问题。'
 
-export const REPL_REQUIRED_MESSAGE = 'CodeBridge 会话级状态需要专用 runtime 使用 persistent-in-memory（programFormat: repl）；请恢复 dsh-codebridge 组合包的默认 runtime 配置。'
+export const REPL_REQUIRED_MESSAGE = 'CodeBridge 会话级状态需要专用 runtime 使用 persistent-in-memory、replScoped: false（programFormat: repl）；请恢复 dsh-codebridge 组合包的默认 runtime 配置。'
 
 export const diagnosticsSchema = {
   type: 'object', additionalProperties: false,

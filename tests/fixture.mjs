@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import SessionData from '@deepseek-ai/dsh-session-data-persisted'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import SessionProjection from '@deepseek-ai/dsh-session-projection'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import { createScope } from '@deepseek-ai/dsh-scope'
@@ -15,7 +18,7 @@ class FakeRuntime extends PtcRuntime {
   requests = []
   released = []
   releaseBehavior = async () => {}
-  behavior = async () => ({ logs: [] })
+  behavior = async () => ({ output: [] })
   constructor(ctx, options = {}) { super(ctx); this.options = options; this.language = options.language ?? 'typescript' }
   get sandboxMode() { return this.options.sandbox === false ? undefined : 'danger-full-access' }
   get timeout() { return this.options.timeout === false ? undefined : { defaultMs: 120_000, maxMs: 240_000 } }
@@ -39,10 +42,18 @@ export async function setup(t, options = {}) {
   ctx.provide('sandboxPolicy', {
     resolve: ({ session }) => ({ mode: policies.get(session.id) ?? options.mode ?? 'workspace-write', workspaceRoot: session.header.cwd }),
   })
+  await ctx.plugin(SessionData)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjection)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
-  const pipeline = new ToolExecutionPipeline(ctx)
+  await ctx.plugin(NativeToolRegistry)
+  const pipeline = new ToolExecutionPipeline(ctx, {
+    get: (name, scope, toolStep) => {
+      const tool = ctx.tools.get(name, scope)
+      return tool !== undefined && (toolStep?.declares(tool) ?? true) ? tool : undefined
+    },
+  })
   let runtimePlugin
   if (options.runtime !== false) {
     runtimePlugin = ctx.plugin(FakeRuntime, options.runtime ?? {})
@@ -61,13 +72,21 @@ export async function setup(t, options = {}) {
     },
     async mintAgent(id = 'agent-a') {
       const events = []
-      const agent = { id, ctx, session: { id, header: { cwd: `${process.cwd()}/${id}` }, append: (type, data) => events.push({ type, data }) } }
+      const data = await ctx.sessionData.create(id, { cwd: `${process.cwd()}/${id}` })
+      const session = ctx.sessions.prepare(data, { mode: 'create' })
+      await data.flush()
+      const detach = ctx.sessions.enter(session)
+      ctx.sessions.announce(session)
+      const append = session.append.bind(session)
+      session.append = (type, data) => { events.push({ type, data }); return append(type, data) }
+      t.after(async () => { await detach(); await data.close() })
+      const agent = { id, ctx, session }
       let scope
       await ctx.plugin(Object.assign(inner => { scope = createScope(inner, agent) }, { inject: ['tools', 'systemPrompt'] }))
       agent.ctx = scope.ctx
-      return { agent, scope, events }
+      return { agent, scope, events, detachSession: detach }
     },
-    changeMode(agent, mode) { policies.set(agent.session.id, mode); ctx.emit('session/event', agent.session, { type: 'sandbox/mode', data: { mode } }) },
+    changeMode(agent, mode) { policies.set(agent.session.id, mode); agent.session.append('sandbox/mode', { mode }) },
   }
   Object.assign(fixture, await fixture.mintAgent())
   return fixture

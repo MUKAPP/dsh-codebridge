@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, projectToolSchema } from '@deepseek-ai/dsh-tools'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { renderJson } from './json.js'
@@ -64,10 +64,12 @@ export function createDescribeTool(ctx: Context, config: import('./config.js').C
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('limit 必须是 1–100 的整数。')
       const diagnostics = args.diagnostics ? collectDiagnostics(ctx, exec, config) : undefined
       if (!searching && !hasNames) return { tools: [], unavailable: [], diagnostics }
-      const schemas = new Map(tools.schemas(exec.agent, exec.toolSet).map(schema => [schema.name, schema]))
+      const definitions = new Map(tools.getAll(exec.agent)
+        .filter(tool => exec.toolStep?.declares(tool) ?? true).map(tool => [tool.name, tool]))
+      const schemas = new Map([...definitions.values()].map(tool => [tool.name, projectToolSchema(tool, true)]))
       const query = args.query?.trim().toLowerCase() ?? ''
       const matches = searching ? [...schemas.values()].filter(schema =>
-        !EXCLUDED_TOOLS.has(schema.name) && tools.executable(schema.name, exec.agent, exec.toolSet) !== undefined
+        !EXCLUDED_TOOLS.has(schema.name)
         && (schema.name.toLowerCase().includes(query) || schema.description.toLowerCase().includes(query)),
       ).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0) : []
       const selected = searching ? matches.slice(offset, offset + limit).map(schema => schema.name) : [...new Set(names)]
@@ -76,7 +78,7 @@ export function createDescribeTool(ctx: Context, config: import('./config.js').C
       const unavailable: string[] = []
       for (const name of selected) {
         const schema = schemas.get(name)
-        const definition = tools.executable(name, exec.agent, exec.toolSet)
+        const definition = definitions.get(name)
         if (EXCLUDED_TOOLS.has(name) || schema === undefined || definition === undefined) {
           unavailable.push(name)
         } else {
