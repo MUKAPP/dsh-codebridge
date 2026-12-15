@@ -8,7 +8,7 @@
 
 ## 本地开发与构建
 
-环境要求：Node.js `^24.22.3 || >=26.13.1`，DSH SDK `0.3.0-rc.1`，包管理器 pnpm `11.28.5`（版本以 [package.json](../package.json) 为准，依赖锁定在 [pnpm-lock.yaml](../pnpm-lock.yaml)）。
+环境要求：Node.js `^24.22.3 || >=26.13.1`，DSH SDK `0.3.0-rc.2`，包管理器 pnpm `11.28.5`（版本以 [package.json](../package.json) 为准，依赖锁定在 [pnpm-lock.yaml](../pnpm-lock.yaml)）。
 
 克隆仓库后，在项目根目录执行：
 
@@ -41,7 +41,7 @@ pnpm pack --pack-destination artifacts
 node verification/run.mjs <node-or-electron> <dsh-cli-entry> [--electron] [--restart]
 ```
 
-- **Node 宿主验证**：传入满足上述版本要求的 Node 可执行文件路径与 DSH `0.3.0-rc.1` 的 CLI 入口文件。独立 profile 挂载 `session-data-persisted` 与 `session-store`，通过 `sessionData.create/open`、`sessions.prepare` 和显式发布/关闭流程管理会话。
+- **Node 宿主验证**：传入满足上述版本要求的 Node 可执行文件路径与 DSH `0.3.0-rc.2` 的 CLI 入口文件。独立 profile 挂载 `session-data-persisted` 与 `session-store`，通过 `sessionData.create/open`、`sessions.prepare` 和显式发布/关闭流程管理会话。
 - **Electron 宿主验证**：传入 Electron 可执行文件路径，并附加 `--electron`（脚本内部设置 `ELECTRON_RUN_AS_NODE=1`）。
 - **多进程重启恢复验证（`--restart`）**：在 `verification/.profile/restart` 下启用真实 JSONL 会话持久化，顺序启动三个独立 DSH Host 进程（`seed` → `restore` → `discarded`），验证：
   - 顶层 JSON 变量跨进程恢复且不重复执行外部副作用操作；
