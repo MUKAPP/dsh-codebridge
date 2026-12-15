@@ -1,5 +1,5 @@
 import { createElement, Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { CodeBlock, DisclosureRow, IconCodeOutlineRegular, IconInspectOutlineRegular, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { CodeBlock, DisclosureRow, IconCodeOutlineRegular, IconSearchOutlineRegular, InspectButton, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from './tool-locales.js'
@@ -17,6 +17,16 @@ async function formatCode(source: string): Promise<FormattedCode> {
 }
 
 type CodeBridgeToolViewProps = ToolCallViewProps & PropsLocale<'codebridge.tool'>
+
+function lookupSummary(args: ToolCallViewProps['block']['args'], t: CodeBridgeToolViewProps['t']) {
+  const names = args.value('names')
+  const query = args.text('query')?.trim()
+  const diagnostics = args.value('diagnostics') === true
+  const target = Array.isArray(names) && names.length > 0 && names.every(name => typeof name === 'string')
+    ? [...new Set(names)].join(', ')
+    : query || (query === '' && args.complete('query') && !diagnostics ? t('browse') : '')
+  return [target, diagnostics && t('diagnostics')].filter(Boolean).join(' · ')
+}
 
 function parseInput(raw: string | null): { source: string; options: string[] } | null {
   if (raw === null) return null
@@ -41,7 +51,8 @@ function parseInput(raw: string | null): { source: string; options: string[] } |
 export function CodeBridgeToolView({ phase, block, toolName, inspect, useDisclosure, t }: CodeBridgeToolViewProps) {
   const { expanded, toggle } = useDisclosure()
   const raw = 'kind' in block ? block.call?.argsRaw ?? null : block.phase === 'start' ? block.argsRaw : null
-  const input = useMemo(() => parseInput(raw), [raw])
+  const lookup = toolName === 'codebridge_tools'
+  const input = useMemo(() => lookup || !expanded ? null : parseInput(raw), [lookup, expanded, raw])
   const source = input?.source ?? null
   const cache = useRef<{ source: string; result: Promise<FormattedCode> } | null>(null)
   const [formatted, setFormatted] = useState<(FormattedCode & { source: string }) | null>(null)
@@ -66,23 +77,31 @@ export function CodeBridgeToolView({ phase, block, toolName, inspect, useDisclos
   const failed = 'kind' in block && (block.isError || (typeof block.meta === 'object' && block.meta !== null
     && !Array.isArray(block.meta) && 'stopped' in block.meta && block.meta.stopped === true))
   const state = stopped ? 'stopped' : failed ? 'error' : phase === 'result' ? 'ok' : phase === 'preparing' ? 'preparing' : 'running'
-  const description = block.args.text('description')?.split('\n', 1)[0] ?? ''
+  const description = lookup ? lookupSummary(block.args, t) : block.args.text('description')?.trim().split('\n', 1)[0]
   const firstPart = 'kind' in block ? block.content[0] : undefined
   const errorSummary = failed && !stopped && 'kind' in block
     ? (firstPart?.type === 'text' ? firstPart.text.split('\n', 1)[0] : block.error?.name)
     : undefined
   const summary = errorSummary || description
   const ready = formatted?.source === source ? formatted : null
-  const expandable = raw !== null || ('kind' in block && (block.content.length > 0 || block.error !== undefined)) || inspect !== undefined
+  const expandable = phase !== 'preparing' && (raw !== null || ('kind' in block && (block.content.length > 0 || block.error !== undefined)))
 
-  const fallbackInput = source === null ? raw : null
+  const inputText = useMemo(() => {
+    if (!expanded || !raw) return null
+    if (input) return input.options.join('\n') || null
+    try {
+      return JSON.stringify(JSON.parse(raw), null, 2)
+    } catch {
+      return raw
+    }
+  }, [expanded, raw, input])
 
-  return createElement('div', { className: 'codebridge-tool', 'data-codebridge-state': state },
+  return createElement('div', { className: 'codebridge-tool', 'data-codebridge-state': state, 'data-inspect-scope': true },
     createElement(DisclosureRow, {
-      title: toolName,
+      title: t(lookup ? 'lookup' : 'execute'),
       titleClassName: 'codebridge-tool__title',
-      icon: createElement(IconCodeOutlineRegular, { size: 14 }),
-      open: expanded,
+      icon: createElement(lookup ? IconSearchOutlineRegular : IconCodeOutlineRegular, { size: 14 }),
+      open: expanded && expandable,
       expandable,
       onToggle: toggle,
       running: phase !== 'result',
@@ -95,11 +114,8 @@ export function CodeBridgeToolView({ phase, block, toolName, inspect, useDisclos
       headerAccessory: stopped || failed ? createElement('span', {
         className: 'codebridge-tool__state', 'data-error': state === 'error' || undefined,
       }, t(stopped ? 'stopped' : 'failed')) : undefined,
-    }, expanded ? createElement('div', { className: 'codebridge-tool__body' },
+    }, expanded && expandable ? createElement('div', { className: 'codebridge-tool__body' },
       source !== null ? createElement(Fragment, null,
-        createElement('div', { className: 'codebridge-tool__input-header' },
-          createElement('span', { className: 'codebridge-tool__input-label' }, t('input')),
-          input?.options.map(option => createElement('code', { key: option, className: 'codebridge-tool__option' }, option))),
         createElement('div', { className: 'codebridge-tool__code-scroll' },
           createElement(CodeBlock, {
             code: ready?.code ?? source,
@@ -111,14 +127,13 @@ export function CodeBridgeToolView({ phase, block, toolName, inspect, useDisclos
             toolbarLabels: { codeLabel: t('code'), wrapLabel: t('wrap'), unwrapLabel: t('unwrap') },
           })),
         ready?.failed ? createElement('span', { className: 'codebridge-tool__format-note' }, t('unformatted')) : null) : null,
-      fallbackInput !== null || output !== null ? createElement('div', { className: 'codebridge-tool__io' },
-        fallbackInput !== null ? createElement('div', { className: 'codebridge-tool__io-section', tabIndex: 0 },
-          createElement('span', { className: 'codebridge-tool__io-label' }, t('input')),
-          createElement('span', { className: 'codebridge-tool__text' }, fallbackInput)) : null,
-        fallbackInput !== null && output !== null ? createElement('span', { className: 'codebridge-tool__io-divider', 'aria-hidden': true }) : null,
+      inputText !== null || output !== null ? createElement('div', { className: 'codebridge-tool__io' },
+        inputText !== null ? createElement('div', { className: 'codebridge-tool__io-section', tabIndex: 0 },
+          createElement('span', { className: 'codebridge-tool__io-label' }, t(input ? 'options' : 'input')),
+          createElement('span', { className: 'codebridge-tool__text' }, inputText)) : null,
+        inputText !== null && output !== null ? createElement('span', { className: 'codebridge-tool__io-divider', 'aria-hidden': true }) : null,
         output !== null ? createElement('div', { className: 'codebridge-tool__io-section', tabIndex: 0 },
           createElement('span', { className: 'codebridge-tool__io-label' }, t('output')),
           createElement('span', { className: 'codebridge-tool__text', 'data-error': state === 'error' || undefined }, output)) : null) : null,
-      inspect !== undefined ? createElement('button', { type: 'button', className: 'codebridge-tool__inspect', onClick: inspect },
-        createElement(IconInspectOutlineRegular), t('inspect')) : null) : null))
+      inspect !== undefined ? createElement(InspectButton, { label: t('inspect'), onClick: inspect }) : null) : null))
 }

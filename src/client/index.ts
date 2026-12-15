@@ -24,9 +24,11 @@ export function apply(ctx: Context): void {
   }, 'codebridge: tool styles')
   ctx.effect(() => ctx.locale.register(SETTINGS_LOCALE, { zh: settingsZh, en: settingsEn }), 'codebridge: settings dictionaries')
   ctx.effect(() => ctx.locale.register(TOOL_LOCALE, { zh: toolZh, en: toolEn }), 'codebridge: tool dictionaries')
-  ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
-    name: 'tool.call.toolview', key: 'codebridge_exec', locale: TOOL_LOCALE,
-  }, CodeBridgeToolView))
+  for (const key of ['codebridge_exec', 'codebridge_tools']) {
+    ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+      name: 'tool.call.toolview', key, locale: TOOL_LOCALE,
+    }, CodeBridgeToolView))
+  }
   ctx.slots.inject('plugins.bundle.config', () => {
     const settingsForm = ctx.configForms.get<CodeBridgeSettingsValue>(SETTINGS_NAMESPACE)
     return ctx.slots.register({

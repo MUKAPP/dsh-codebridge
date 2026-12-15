@@ -50,6 +50,8 @@ dsh plugin --profile web add dsh-codebridge
 
 ## 工具速览与示例
 
+Web 聊天中，“执行代码”显示任务描述，“查询工具”显示工具名、搜索词或诊断范围。调用失败时，折叠行优先显示错误首行。展开可查看输入和输出。
+
 | 工具 | 参数 | 用途 |
 | --- | --- | --- |
 | `codebridge_tools` | `names` 或 `query`，可选 `detail`、`offset`、`limit`、`diagnostics` | 搜索工具摘要、查询完整参数与规范 JSON 输出结构，或只读诊断环境 |

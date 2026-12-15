@@ -1,4 +1,4 @@
-/** Scoped Tool chrome aligned with DSH 0.2.2-rc.1; shared primitives own the code block. */
+/** Match the DSH ToolRow layout around the shared client primitives. */
 export const TOOL_STYLES = `
 .codebridge-tool {
   display: flex;
@@ -47,29 +47,15 @@ export const TOOL_STYLES = `
   min-width: 0;
 }
 
-.codebridge-tool__input-label,
 .codebridge-tool__format-note {
   margin: 4px 0 4px 4px;
   font: var(--dsw-font-markdown-code-block-small);
   color: var(--dsw-alias-label-caption);
 }
 
-.codebridge-tool__input-header {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-}
-
-.codebridge-tool__option {
-  font: var(--dsw-font-markdown-code-block-small);
-  color: var(--dsw-alias-label-secondary);
-  overflow-wrap: anywhere;
-}
-
 .codebridge-tool__code-scroll {
-  max-height: 360px;
-  overflow: auto;
+  max-height: 260px;
+  overflow-y: auto;
 }
 
 .codebridge-tool__code {
@@ -77,8 +63,9 @@ export const TOOL_STYLES = `
 }
 
 .codebridge-tool__io {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 14px;
   margin: 4px 0 4px 4px;
   border: 0.5px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-lg);
@@ -88,8 +75,8 @@ export const TOOL_STYLES = `
 
 .codebridge-tool__io-section {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  column-gap: 14px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: baseline;
   padding: 12px 16px;
   max-height: 150px;
@@ -114,7 +101,7 @@ export const TOOL_STYLES = `
 }
 
 .codebridge-tool__io-divider {
-  flex: none;
+  grid-column: 1 / -1;
   height: 0.5px;
   background: var(--dsw-alias-border-l2);
 }
@@ -126,41 +113,4 @@ export const TOOL_STYLES = `
   color: var(--dsw-alias-label-secondary);
 }
 
-.codebridge-tool__inspect {
-  display: inline-flex;
-  align-self: flex-start;
-  align-items: center;
-  gap: 4px;
-  margin: 4px 0 2px 4px;
-  padding: 2px 8px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 11px;
-  line-height: 16px;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 100ms ease;
-}
-
-.codebridge-tool__inspect:focus-visible {
-  opacity: 1;
-}
-
-@media (hover: hover) {
-  .codebridge-tool:hover .codebridge-tool__inspect {
-    opacity: 1;
-  }
-
-  .codebridge-tool__inspect:hover {
-    background: var(--dsw-alias-interactive-bg-hover-solid);
-    color: var(--dsw-alias-label-primary);
-  }
-}
-
-@media (hover: none) {
-  .codebridge-tool__inspect { opacity: 1; }
-}
 `
