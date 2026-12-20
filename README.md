@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/dsh-codebridge"><img src="https://img.shields.io/npm/v/dsh-codebridge.svg" alt="npm version"></a>
-  <img src="https://img.shields.io/badge/DSH-0.3.0--rc.3-blue" alt="DSH 0.3.0-rc.3">
+  <img src="https://img.shields.io/badge/DSH-0.3.0--rc.4-blue" alt="DSH 0.3.0-rc.4">
   <img src="https://img.shields.io/badge/Node.js-24.22.3%20%7C%2026.13.1%2B-339933" alt="Node.js ^24.22.3 || >=26.13.1">
   <a href="https://github.com/MUKAPP/dsh-codebridge/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
 </p>
@@ -46,7 +46,7 @@ dsh plugin --profile web add dsh-codebridge
 
 - 安装或升级完成后按提示启用或重启 DSH；**仅刷新浏览器页面不会重新加载 Host 插件**。
 - 安装与插件配置作用于当前 profile 下的所有会话。
-- 兼容 DSH `0.3.0-rc.1`–`0.3.0-rc.3`，SDK 构建基线为 `0.3.0-rc.3`，`engines.dsh` 声明为 `>=0.3.0-rc.1 <0.4`；Node.js 要求 `^24.22.3 || >=26.13.1`，具体 SDK 构建基线见 [package.json](https://github.com/MUKAPP/dsh-codebridge/blob/main/package.json)。
+- 兼容 DSH `0.3.0-rc.1`–`0.3.0-rc.4`，SDK 构建基线为 `0.3.0-rc.4`，`engines.dsh` 声明为 `>=0.3.0-rc.1 <0.4`；Node.js 要求 `^24.22.3 || >=26.13.1`，具体 SDK 构建基线见 [package.json](https://github.com/MUKAPP/dsh-codebridge/blob/main/package.json)。
 
 ## 工具速览与示例
 
