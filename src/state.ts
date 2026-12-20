@@ -39,7 +39,7 @@ export class SnapshotExecutionError extends Error {
 }
 
 export interface SnapshotStatus {
-  /** True only after append, affirmative flush and read-back verification. */
+  /** The same whole record has passed append, flush and read-back verification. */
   saved: boolean
   /** Internal outcome; the execution tool removes this field from its snapshot payload. */
   stateInvalidated?: boolean
@@ -61,7 +61,10 @@ const recordCodec = createSnapshotCodec(types.isProxy, Buffer.byteLength)
 export function parseSnapshotRecord(value: unknown): SnapshotRecord | undefined {
   const parsed = RecordSchema.safeParse(value)
   if (!parsed.success || Buffer.byteLength(JSON.stringify(parsed.data)) > SNAPSHOT_MAX_BYTES) return undefined
-  const record = parsed.data
+  return validateSnapshotData(parsed.data)
+}
+
+function validateSnapshotData(record: SnapshotRecord): SnapshotRecord | undefined {
   if (record.policy === null && (record.entries.length !== 0 || record.omitted.length !== 0)) return undefined
   const names = new Set<string>()
   try {
@@ -102,7 +105,9 @@ export class SessionSnapshotStore {
   private readonly owners = new WeakMap<object, OwnerState>()
   private readonly cleared = new WeakSet<object>()
   private readonly pendingClear = new WeakSet<object>()
-  private readonly sessionOwners = new WeakMap<object, Set<OwnerState>>()
+  // CallLifecycle 串行管理每个会话的唯一共享环境；隔离调用不进入快照流程。
+  private readonly active = new WeakMap<object, OwnerState>()
+  private readonly confirmed = new WeakMap<object, string>()
   private disposed = false
   private projection: ProjectionHandle<SnapshotProjectionState> | undefined
   readonly ready: Promise<void>
@@ -177,11 +182,12 @@ export class SessionSnapshotStore {
       if (status.warning) throw new Error(status.warning)
     }
     const state = this.state(stateOwner)
-    let owned = this.sessionOwners.get(identity(session))
-    if (owned === undefined) { owned = new Set(); this.sessionOwners.set(identity(session), owned) }
-    owned.add(state)
     const probe = await this.run(runtime, stateOwner, cwd, policy, signal, snapshotProbeProgram(state.marker))
-    if (probe.value === true) return { restored: [], omitted: [] }
+    if (probe.value === true) {
+      this.active.set(identity(session), state)
+      return { restored: [], omitted: [] }
+    }
+    this.confirmed.delete(identity(session))
     if (probe.value !== false) throw new Error('无法确认 CodeBridge 快照环境；尚未执行用户代码。')
     const projection = this.projection?.stateOf(session)
     if (projection === undefined) throw new Error('CodeBridge 快照 projection 未注册；尚未执行用户代码。')
@@ -208,12 +214,14 @@ export class SessionSnapshotStore {
       // The execution lifecycle retires partly restored environments before admitting another cell.
       throw new SnapshotExecutionError(errorText(error), true)
     }
+    this.active.set(identity(session), state)
     state.variables = new Map(entries.map(entry => [entry.name, entry.kind]))
     state.unsupported = new Set(ownRecord?.omitted ?? [])
     return { restored: entries.map(entry => entry.name), omitted: ownRecord?.omitted ?? [], ...(warning === undefined ? {} : { warning }) }
   }
 
-  private async persist(session: Session, record: SnapshotRecord): Promise<SnapshotStatus> {
+  private async persist(session: Session, record: SnapshotRecord, serialized: string): Promise<SnapshotStatus> {
+    this.confirmed.delete(identity(session))
     try {
       const seq = appendPluginRecord(session, RECORD_TYPE, record)
       const sessions = this.ctx.get('sessions')
@@ -229,7 +237,7 @@ export class SessionSnapshotStore {
         // The exact payload was already validated before append. Compare the whole normalized record,
         // without decoding entry JSON and running the snapshot codec again.
         const storedRecord = plugin?.type === RECORD_TYPE && plugin.seq === seq ? RecordSchema.safeParse(plugin.data) : undefined
-        if (!storedRecord?.success || JSON.stringify(storedRecord.data) !== JSON.stringify(record)) throw new Error('flush 后未读回当前快照记录，可能没有活动的会话 writer。')
+        if (!storedRecord?.success || JSON.stringify(storedRecord.data) !== serialized) throw new Error('flush 后未读回当前快照记录，可能没有活动的会话 writer。')
       } finally {
         await handle.close()
       }
@@ -242,7 +250,8 @@ export class SessionSnapshotStore {
   private async invalidate(session: Session): Promise<SnapshotStatus> {
     const key = identity(session)
     this.pendingClear.add(key)
-    const status = await this.persist(session, emptyRecord(session))
+    const record = emptyRecord(session)
+    const status = await this.persist(session, record, JSON.stringify(record))
     if (status.saved) { this.cleared.add(key); this.pendingClear.delete(key) }
     return status
   }
@@ -252,7 +261,11 @@ export class SessionSnapshotStore {
     if (this.disposed || exec.agent === undefined) return { saved: false, omitted: [] }
     const session = exec.agent.session
     const key = identity(session)
-    for (const state of this.sessionOwners.get(key) ?? []) { state.variables.clear(); state.unsupported.clear() }
+    const state = this.active.get(key)
+    state?.variables.clear()
+    state?.unsupported.clear()
+    this.active.delete(key)
+    this.confirmed.delete(key)
     if (this.cleared.has(key)) return { saved: false, omitted: [] }
     const projections = this.ctx.get('sessionProjections')
     // Default-off must not introduce records or require optional projection/session services.
@@ -292,13 +305,20 @@ export class SessionSnapshotStore {
         version: 1, sessionId: String(session.id), policy: { mode: policy.mode, workspaceRoot: policy.workspaceRoot },
         entries: captured.data.entries, omitted,
       }
-      if (captured.data.overflow || Buffer.byteLength(JSON.stringify(record)) > SNAPSHOT_MAX_BYTES) {
+      const serialized = captured.data.overflow ? undefined : JSON.stringify(record)
+      if (serialized === undefined || Buffer.byteLength(serialized) > SNAPSHOT_MAX_BYTES) {
         const status = await this.invalidate(session)
         return { saved: false, omitted: [...state.variables.keys(), ...state.unsupported], warning: `JSON 数据快照超过 ${SNAPSHOT_MAX_BYTES} 字节，未保存当前数据；${status.saved ? '已清空旧快照。' : '旧快照未保证已持久清空。'}${status.warning ?? ''}` }
       }
-      if (parseSnapshotRecord(record) === undefined) throw new Error('捕获的 JSON 快照未通过校验。')
-      const status = await this.persist(session, record)
-      if (status.saved) this.pendingClear.delete(identity(session))
+      const key = identity(session)
+      // 每次仍完整捕获，包括原地修改。只复用本会话已持久化且内容完全相同的记录。
+      if (this.confirmed.get(key) === serialized) return { saved: true, omitted }
+      if (validateSnapshotData(record) === undefined) throw new Error('捕获的 JSON 快照未通过校验。')
+      const status = await this.persist(session, record, serialized)
+      if (status.saved) {
+        this.pendingClear.delete(key)
+        this.confirmed.set(key, serialized)
+      }
       return status
     } catch (error) {
       // The user cell has already finished: no retry, no re-execution, no stale checkpoint.

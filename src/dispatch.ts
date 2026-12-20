@@ -38,11 +38,13 @@ export class SerialDispatch {
       },
     })
     for (const tool of definitions.values()) {
-      const schema = projectToolSchema(tool, true)
-      const frozen = deepFreeze(schema)
-      Object.defineProperty(this.functions, schema.name, {
+      let frozen: ToolSchema | undefined
+      Object.defineProperty(this.functions, tool.name, {
         enumerable: true,
-        value: (args: unknown) => this.enqueue(frozen, args),
+        value: (args: unknown) => {
+          frozen ??= deepFreeze(projectToolSchema(tool, true))
+          return this.enqueue(frozen, args)
+        },
       })
     }
   }

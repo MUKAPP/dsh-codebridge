@@ -66,9 +66,8 @@ export function createDescribeTool(ctx: Context, config: import('./config.js').C
       if (!searching && !hasNames) return { tools: [], unavailable: [], diagnostics }
       const definitions = new Map(tools.getAll(exec.agent)
         .filter(tool => exec.toolStep?.declares(tool) ?? true).map(tool => [tool.name, tool]))
-      const schemas = new Map([...definitions.values()].map(tool => [tool.name, projectToolSchema(tool, true)]))
       const query = args.query?.trim().toLowerCase() ?? ''
-      const matches = searching ? [...schemas.values()].filter(schema =>
+      const matches = searching ? [...definitions.values()].filter(schema =>
         !EXCLUDED_TOOLS.has(schema.name)
         && (schema.name.toLowerCase().includes(query) || schema.description.toLowerCase().includes(query)),
       ).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0) : []
@@ -77,13 +76,12 @@ export function createDescribeTool(ctx: Context, config: import('./config.js').C
       const found = []
       const unavailable: string[] = []
       for (const name of selected) {
-        const schema = schemas.get(name)
         const definition = definitions.get(name)
-        if (EXCLUDED_TOOLS.has(name) || schema === undefined || definition === undefined) {
+        if (EXCLUDED_TOOLS.has(name) || definition === undefined) {
           unavailable.push(name)
         } else {
-          found.push({ name, description: schema.description, ...(full ? {
-            parameters: schema.parameters as JsonValue, output: definition.output.schema as JsonValue,
+          found.push({ name, description: definition.description, ...(full ? {
+            parameters: projectToolSchema(definition, true).parameters as JsonValue, output: definition.output.schema as JsonValue,
           } : {}) })
         }
       }

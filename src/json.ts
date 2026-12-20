@@ -34,3 +34,26 @@ export function renderJson(value: JsonValue): string {
   }
   return chunks.join('')
 }
+
+/** 管线会复制规范值；比较图片对应的结果时也要支持深层 JSON。 */
+export function equalJson(left: unknown, right: unknown): boolean {
+  const pending: [unknown, unknown][] = [[left, right]]
+  while (pending.length) {
+    const [a, b] = pending.pop()!
+    if (Object.is(a, b)) continue
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+    if (Array.isArray(a)) {
+      if (!Array.isArray(b) || a.length !== b.length) return false
+      for (let i = 0; i < a.length; i++) pending.push([a[i], b[i]])
+    } else {
+      if (Array.isArray(b)) return false
+      const keys = Object.keys(a)
+      if (keys.length !== Object.keys(b).length) return false
+      for (const key of keys) {
+        if (!Object.hasOwn(b, key)) return false
+        pending.push([Reflect.get(a, key), Reflect.get(b, key)])
+      }
+    }
+  }
+  return true
+}

@@ -1,4 +1,4 @@
-import { isDeepStrictEqual } from 'node:util'
+import { equalJson } from './json.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { PtcOutput, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
@@ -240,7 +240,7 @@ export function createExecuteTool(ctx: Context, lifecycle: CallLifecycle, snapsh
         const captured = renderCapturedOutput(selected.output)
         return selected.prependOutput ? [...captured, ...result.content] : [...result.content, ...captured]
       }
-      return selected.value !== undefined && isDeepStrictEqual(selected.value, result.value)
+      return selected.value !== undefined && equalJson(selected.value, result.value)
         ? renderExecutionContent(selected.value, selected.output) : undefined
     },
     presentCall: args => ({ card: 'generic', title: args.description, kind: 'execute', rawInput: args.code }),
