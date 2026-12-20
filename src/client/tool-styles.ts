@@ -106,6 +106,54 @@ export const TOOL_STYLES = `
   background: var(--dsw-alias-border-l2);
 }
 
+.codebridge-tool__output {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 8px 16px 12px;
+}
+
+.codebridge-tool__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 4px;
+  color: var(--dsw-alias-label-caption);
+}
+
+.codebridge-tool__actions span { margin-right: auto; }
+
+.codebridge-tool__output button {
+  background: transparent;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: inherit;
+  padding: 3px 6px;
+}
+
+.codebridge-tool__output button:is(:hover, :focus-visible) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.codebridge-tool__viewport { overflow: auto; }
+
+.codebridge-tool__output .codebridge-tool__thumbnail {
+  display: block;
+  max-width: 100%;
+  margin-block: 4px;
+  padding: 0;
+  cursor: zoom-in;
+}
+
+.codebridge-tool__thumbnail img {
+  display: block;
+  max-width: 100%;
+  max-height: 116px;
+  border-radius: inherit;
+}
+
 .codebridge-tool__text {
   min-width: 0;
   white-space: pre-wrap;

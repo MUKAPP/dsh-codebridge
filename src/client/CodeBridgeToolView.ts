@@ -1,5 +1,5 @@
 import { createElement, Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { CodeBlock, DisclosureRow, IconCodeOutlineRegular, IconSearchOutlineRegular, InspectButton, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { CodeBlock, ImageLightbox, useClipboardCopy, DisclosureRow, IconCodeOutlineRegular, IconSearchOutlineRegular, InspectButton, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from './tool-locales.js'
@@ -47,8 +47,58 @@ function parseInput(raw: string | null): { source: string; options: string[] } |
   return null
 }
 
+type OutputProps = Pick<CodeBridgeToolViewProps, 't' | 'loadImage'>
+type Attachment = Parameters<OutputProps['loadImage']>[0]
+const FORMAT_LIMIT = 32_768
+const COLLAPSED_HEIGHT = 126
+
+function OutputImage({ attachment, loadImage, t }: OutputProps & { attachment: Attachment }) {
+  const [src, setSrc] = useState<string | null>()
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    let current = true
+    setSrc(undefined)
+    setOpen(false)
+    void loadImage(attachment).then(url => { if (current) setSrc(url) }, () => { if (current) setSrc(null) })
+    return () => { current = false }
+  }, [attachment, loadImage])
+  if (!src) return createElement('span', { role: 'status' }, t(src === null ? 'imageFailed' : 'loading'))
+  const alt = t('image')
+  return createElement(Fragment, null,
+    createElement('button', { type: 'button', className: 'codebridge-tool__thumbnail', onClick: () => setOpen(true) },
+      createElement('img', { src, alt, onError: () => setSrc(null) })),
+    open ? createElement(ImageLightbox, {
+      src, alt, labels: { dialog: alt, close: t('close') }, onClose: () => setOpen(false),
+    }) : null)
+}
+
+function OutputSection({ parts, loadImage, t, failed }: OutputProps & { parts: (string | Attachment)[]; failed: boolean }) {
+  const [full, setFull] = useState(false)
+  const [overflow, setOverflow] = useState(false)
+  const content = useRef<HTMLDivElement>(null)
+  const text = useMemo(() => parts.filter(part => typeof part === 'string').join('\n'), [parts])
+  const { copied, onCopy } = useClipboardCopy(text)
+  useEffect(() => {
+    const node = content.current!
+    const observer = new ResizeObserver(() => setOverflow(node.scrollHeight > COLLAPSED_HEIGHT))
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  return createElement('div', { className: 'codebridge-tool__output' },
+    createElement('div', { className: 'codebridge-tool__actions' },
+      createElement('span', null, t('output')),
+      overflow ? createElement('button', { type: 'button', 'aria-expanded': full, onClick: () => setFull(!full) },
+        t(full ? 'collapse' : 'expand')) : null,
+      text ? createElement('button', { type: 'button', onClick: onCopy }, t(copied ? 'copied' : 'copyText')) : null),
+    createElement('div', { className: 'codebridge-tool__viewport', tabIndex: overflow && !full ? 0 : undefined,
+      style: { maxHeight: full ? undefined : COLLAPSED_HEIGHT } },
+      createElement('div', { ref: content, className: 'codebridge-tool__text', 'data-error': failed || undefined },
+        parts.map((part, i) => typeof part === 'string' ? createElement('div', { key: i }, part)
+          : createElement(OutputImage, { key: i, attachment: part, loadImage, t })))))
+}
+
 /** One keyed Tool view; its parent still owns the original subcall tree. */
-export function CodeBridgeToolView({ phase, block, toolName, inspect, useDisclosure, t }: CodeBridgeToolViewProps) {
+export function CodeBridgeToolView({ phase, block, toolName, loadImage, inspect, useDisclosure, t }: CodeBridgeToolViewProps) {
   const { expanded, toggle } = useDisclosure()
   const raw = 'kind' in block ? block.call?.argsRaw ?? null : block.phase === 'start' ? block.argsRaw : null
   const lookup = toolName === 'codebridge_tools'
@@ -58,7 +108,7 @@ export function CodeBridgeToolView({ phase, block, toolName, inspect, useDisclos
   const [formatted, setFormatted] = useState<(FormattedCode & { source: string }) | null>(null)
 
   useEffect(() => {
-    if (!expanded || source === null) return
+    if (!expanded || source === null || source.length > FORMAT_LIMIT) return
     if (cache.current?.source !== source) cache.current = { source, result: formatCode(source) }
     let current = true
     void cache.current.result.then(result => {
@@ -69,9 +119,10 @@ export function CodeBridgeToolView({ phase, block, toolName, inspect, useDisclos
 
   const output = useMemo(() => {
     if (!expanded || !('kind' in block)) return null
-    const parts = block.content.map(part => part.type === 'text' ? part.text : JSON.stringify(part, null, 2))
+    const parts = block.content.map(part => part.type === 'text' ? part.text
+      : part.type === 'image' ? part.attachment : JSON.stringify(part, null, 2))
     if (parts.length === 0 && block.error !== undefined) parts.push(`${block.error.name}: ${block.error.code}`)
-    return parts.join('\n') || null
+    return parts.length ? parts : null
   }, [block, expanded])
   const stopped = 'kind' in block && block.error?.code === 'interrupted'
   const failed = 'kind' in block && (block.isError || (typeof block.meta === 'object' && block.meta !== null
@@ -126,14 +177,13 @@ export function CodeBridgeToolView({ phase, block, toolName, inspect, useDisclos
             copiedLabel: t('copied'),
             toolbarLabels: { codeLabel: t('code'), wrapLabel: t('wrap'), unwrapLabel: t('unwrap') },
           })),
-        ready?.failed ? createElement('span', { className: 'codebridge-tool__format-note' }, t('unformatted')) : null) : null,
+        source.length > FORMAT_LIMIT || ready?.failed ? createElement('span', { className: 'codebridge-tool__format-note' },
+          t(source.length > FORMAT_LIMIT ? 'longSource' : 'unformatted')) : null) : null,
       inputText !== null || output !== null ? createElement('div', { className: 'codebridge-tool__io' },
         inputText !== null ? createElement('div', { className: 'codebridge-tool__io-section', tabIndex: 0 },
           createElement('span', { className: 'codebridge-tool__io-label' }, t(input ? 'options' : 'input')),
           createElement('span', { className: 'codebridge-tool__text' }, inputText)) : null,
         inputText !== null && output !== null ? createElement('span', { className: 'codebridge-tool__io-divider', 'aria-hidden': true }) : null,
-        output !== null ? createElement('div', { className: 'codebridge-tool__io-section', tabIndex: 0 },
-          createElement('span', { className: 'codebridge-tool__io-label' }, t('output')),
-          createElement('span', { className: 'codebridge-tool__text', 'data-error': state === 'error' || undefined }, output)) : null) : null,
+        output !== null ? createElement(OutputSection, { parts: output, loadImage, t, failed: state === 'error' }) : null) : null,
       inspect !== undefined ? createElement(InspectButton, { label: t('inspect'), onClick: inspect }) : null) : null))
 }
