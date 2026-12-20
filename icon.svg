@@ -1,11 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none" role="img" aria-labelledby="title desc">
-  <title id="title">Code bridge</title>
-  <desc id="desc">Code brackets joined by a bridge with two supports.</desc>
-  <rect width="128" height="128" rx="28" fill="#132735"/>
-  <g stroke="#EBF4F6" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M34 44 19 64 34 84M94 44l15 20-15 20"/>
-  </g>
-  <g stroke="#74D6C5" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M43 77V54M85 77V54M39 67h50M43 55c12 14 30 14 42 0"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="CodeBridge">
+  <defs>
+    <linearGradient id="cb-brackets" x1="18" y1="10" x2="18" y2="25" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#699BFA"/>
+      <stop offset="1" stop-color="#4859D6"/>
+    </linearGradient>
+    <linearGradient id="cb-span" x1="12" y1="23.75" x2="23.5" y2="17" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#159AA6"/>
+      <stop offset="1" stop-color="#40CBBD"/>
+    </linearGradient>
+  </defs>
+  <g stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="url(#cb-brackets)" d="M12.5 11.25 6.5 17.5 12.5 23.75M23.5 11.25 29.5 17.5 23.5 23.75"/>
+    <path stroke="url(#cb-span)" d="M12.5 23.75C12.5 13.75 23.5 13.75 23.5 23.75"/>
   </g>
 </svg>
