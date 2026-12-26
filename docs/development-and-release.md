@@ -68,17 +68,26 @@ node verification/run.mjs <node-or-electron> <dsh-cli-entry> [--electron] [--res
 
 1. 核对 [README.md](../README.md)、`docs/`、`locale/*.json` 与 [package.json](../package.json) 中的功能说明、兼容范围及版本号均已同步。
 2. 将 [package.json](../package.json) 中的 `version` 更新为 npm 尚未发布的新版本，提交并推送至远程仓库。
-3. 在对应提交上创建并推送与版本号一致的附注标签（将 `X.Y.Z` 替换为目标版本号）：
+3. 在对应提交上创建与版本号一致的附注标签（将 `X.Y.Z` 替换为目标版本号）。GitHub Release 顶部的「更新内容」默认列出自上一版以来的非合并提交标题，首版列出全部非合并提交。要用手写的 Markdown 替代提交列表，在标签标题后空一行填写正文即可。以下两种写法任选其一：
 
 ```sh
+# 自动列出提交标题
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
+
+# 手写更新内容，第二个 -m 指定正文
+git tag -a vX.Y.Z -m "Release vX.Y.Z" -m "- 支持预览工具输出中的图片。"
+```
+
+4. 推送标签，触发 npm 和 GitHub Releases 发布：
+
+```sh
 git push origin vX.Y.Z
 ```
 
 ### 工作流行为与失败恢复
 
-1. `build` 作业校验标签与 `package.json` 版本一致，依次执行冻结依赖安装、`typecheck`、`pnpm pack` 与 `pnpm test`，并将预编译 `.tgz` 上传为 7 天有效期的构建产物。
-2. `publish-npm` 与 `publish-github` 作业并行下载同一份 `.tgz`，分别发布到 [npm](https://www.npmjs.com/package/dsh-codebridge) 与 [GitHub Releases](https://github.com/MUKAPP/dsh-codebridge/releases)。
+1. `build` 作业校验标签与 `package.json` 版本一致，依次执行冻结依赖安装、`typecheck`、`pnpm pack` 与 `pnpm test`，生成 `release-notes.md`，与预编译 `.tgz` 一起上传为 7 天有效期的构建产物。
+2. `publish-npm` 与 `publish-github` 作业并行下载同一份构建产物，分别将 `.tgz` 发布到 [npm](https://www.npmjs.com/package/dsh-codebridge) 与 [GitHub Releases](https://github.com/MUKAPP/dsh-codebridge/releases)。GitHub 自动生成的发布说明保留在「更新内容」之后。
 3. 若其中某个发布作业失败，可在构建产物的 7 天保留期内**仅重跑失败的单个作业**，避免重复发布另一渠道。
 
 ### npm Trusted Publishing 配置参考
